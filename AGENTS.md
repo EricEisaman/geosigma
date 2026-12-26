@@ -40,3 +40,6 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context layout: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+- Rendered changes require visual human end-to-end inspection on the dev server before commit. Playwright, visual regression, and Vitest gates do not replace human inspection of the affected modes, Layers, fullscreen behavior, and the WebGPU or WebGL2 path relevant to the change.
+- README carries a GitHub-optimized hero banner derived from the capital sigma globe SVG source, plus badges and shields for build, gates, license, and Pages deployment status. Badges report real workflow and repository state only.
