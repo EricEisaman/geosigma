@@ -43,3 +43,4 @@ Single-context layout: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs
 
 - Rendered changes require visual human end-to-end inspection on the dev server before commit. Playwright, visual regression, and Vitest gates do not replace human inspection of the affected modes, Layers, fullscreen behavior, and the WebGPU or WebGL2 path relevant to the change.
 - README carries a GitHub-optimized hero banner derived from the capital sigma globe SVG source, plus badges and shields for build, gates, license, and Pages deployment status. Badges report real workflow and repository state only.
+- Rust compute is organized as multiple crates under crates/, one per orthogonal computational need, each orchestrated by its own dedicated worker. Generated WASM packages are build artifacts, not committed source. TypeScript reference implementations live in tests only for output parity. WASM load failure puts the operation in an explicit error state.
