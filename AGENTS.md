@@ -17,8 +17,9 @@
 - Strict MVC is binding. Model owns state and domain rules and imports no View, Controller, Babylon, or DOM code. View renders Model state and emits input events. Controller translates events into Model commands and View updates.
 - MVC adherence is gated: Vitest architecture tests, dependency-cruiser boundary and layering rules, and a lint hook running the same umbrella check as CI. Every gate must be proven to bite with a pass, fail, pass cycle.
 - Strictly event driven. Typed events and FSM transitions carry completion, cancellation, and failure. Readiness comes from events and promises, never timeouts or polling.
-- Intensive or potentially blocking computation runs in Rust WASM behind a Web Worker boundary with typed messages. The main thread handles orchestration, input, and rendering. The Codespace container definition provides the Rust WASM build chain.
+- Intensive or potentially blocking computation runs in a standard worker or a worker integrating a custom Rust WASM module, behind typed messages. The main thread handles orchestration, input, and rendering. The Codespace container definition provides the Rust WASM build chain.
 - Babylon.js is the only renderer. Probe WebGPU first, then fall back cleanly to WebGL2 with an explicit engine event and a visible engine indicator.
+- Babylon work follows `.agents/skills/babylon/SKILL.md`: diagnose first, budget draw calls, freeze static work, dispose on Layer disable.
 - Preserve the existing clean responsive Hyperspace UI pattern. Fullscreen and PWA support follow 【entity-Microsoft Edge¦canonical_name=Microsoft Edge】 best practices.
 
 ## Agent skills
