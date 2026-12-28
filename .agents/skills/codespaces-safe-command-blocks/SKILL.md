@@ -232,3 +232,22 @@ Crash cause stays unverified unless output proves it.
 - Build risky chars from char codes.
 - Prefer APIs over markup strings.
 - Sharp composite beats SVG strings.
+- One quoted attribute per line maximum.
+- Never put two quoted attrs on one line.
+- Markup lines stay under 40 chars.
+- Icon markup is banned in blocks.
+- Use CSS icons or existing assets.
+- Split tags across lines, attrs alone.
+- Closing bracket gets its own line.
+- After garble, inspect landed lines.
+- Repair by line number, never rerun.
+- Edit and verify in one block.
+- Never edit without same-block verification.
+- Consider a helper before repeating a pattern.
+- Create helpers for repeated operations.
+- Index helpers in scripts/README.md.
+- Update the index in the helper change.
+- Name helpers by operation, not by task.
+- Helpers print usage on bad input.
+- Verify helper output in the creating block.
+- Prefer indexed helpers over paste patterns.

@@ -22,11 +22,13 @@ describe("shell view", () => {
     expect(html).toContain("OpenStreetMap");
     expect(html).toContain("ODbL");
   });
-  it("renders fullscreen icon control", () => {
-    expect(html).toContain("toggle-fullscreen");
-    expect(html).toContain("Toggle fullscreen");
-    expect(html).toContain("viewBox");
-    expect(html).toContain("M4 9V4h5");
+  it("renders separate fullscreen controls", () => {
+    expect(html).toContain("globe-render");
+    expect(html).toContain(
+      "toggle-canvas-fullscreen");
+    expect(html).toContain(
+      "toggle-page-fullscreen");
+    expect(html).toContain("fullscreen-icon");
   });
   it("escapes status text", () => {
     const vm = { state: "ready", status: "<b>bad</b>" };

@@ -10,17 +10,18 @@ function escapeHtml(text: string): string {
     .replaceAll(">", "&gt;");
 }
 
-function statusHtml(status: string): string {
+function statusHtml(status: string | null): string {
+  const text = status === null ? "" : status;
   return (
-    `<p class="status" role="alert">` +
-    escapeHtml(status) +
+    '<p id="globe-status"' +
+    ' class="status"' +
+    ' role="alert">' +
+    escapeHtml(text) +
     "</p>"
   );
 }
-
 export function renderShell(vm: ShellViewModel): string {
-  const status =
-    vm.status === null ? "" : statusHtml(vm.status);
+  const status = statusHtml(vm.status);
   return `
     <section id="sidebar">
       <div class="inner">
@@ -52,22 +53,27 @@ export function renderShell(vm: ShellViewModel): string {
             </p>
             ${status}
             <div id="globe-canvas" class="globe-canvas">
+              <canvas id="globe-render"></canvas>
+              <p
+                id="globe-attribution"
+                class="globe-attribution"
+              ></p>
+              <button
+                type="button"
+                class="fullscreen-toggle"
+                data-action="toggle-canvas-fullscreen"
+                aria-label="Toggle globe fullscreen"
+              >
+                <span class="fullscreen-icon"></span>
+              </button>
             </div>
-          </div>
           <button
             type="button"
             class="fullscreen-toggle"
-            data-action="toggle-fullscreen"
-            aria-label="Toggle fullscreen"
+            data-action="toggle-page-fullscreen"
+            aria-label="Toggle page fullscreen"
           >
-            <svg
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M4 9V4h5M20 9V4h-5" />
-              <path d="M4 15v5h5M20 15v5h-5" />
-            </svg>
+            <span class="fullscreen-icon"></span>
           </button>
         </section>
         <section id="layers" class="wrapper">
@@ -82,11 +88,8 @@ export function renderShell(vm: ShellViewModel): string {
             <p>Dataset catalog and snapshot pins.</p>
           </div>
         </section>
-        <section id="design" class="wrapper">
-          <div class="inner">
-            <h2>Design</h2>
-            <p>Layer Designer and candidate issues.</p>
-          </div>
+        <section id="design" class="wrapper designer-section">
+          <div id="designer-root"></div>
         </section>
       </main>
       <footer id="footer" class="wrapper">
@@ -98,4 +101,35 @@ export function renderShell(vm: ShellViewModel): string {
       </footer>
     </div>
   `;
+}
+
+export function updateGlobeStatus(
+  status: string | null,
+): void {
+  const el = document.getElementById(
+    "globe-status");
+  if (el === null) return;
+  el.textContent = status === null ? "" : status;
+}
+
+export function updateGlobeAttribution(
+  attribution: string | null,
+): void {
+  const text =
+    attribution === null ? "" : attribution;
+  for (const id of [
+    "globe-attribution",
+    "designer-attribution",
+  ]) {
+    const el = document.getElementById(id);
+    if (el !== null) el.textContent = text;
+  }
+}
+
+export function updateShellState(
+  state: string,
+): void {
+  const el = document.getElementById("globe");
+  if (el === null) return;
+  el.setAttribute("data-state", state);
 }

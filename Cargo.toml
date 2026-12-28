@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/geosigma-kernel",
+    "crates/geosigma-tiles",
+    "crates/geosigma-geometry",
+    "crates/geosigma-labels",
+    "crates/geosigma-query",
+]

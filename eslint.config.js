@@ -20,9 +20,11 @@ export default tseslint.config(
     rules: ban(["**/model/**", "**/controller/**"], "View stays passive.") },
   { files: ["src/controller/**/*.ts"],
     rules: ban(["**/view/**"], "Controller does not import View.") },
-  { files: ["scripts/**/*.mjs"],
-    languageOptions: { globals: {
-      console: "readonly",
-      process: "readonly",
-    } } },
+    { files: ["scripts/**/*.mjs"],
+      languageOptions: { globals: {
+        Buffer: "readonly",
+        console: "readonly",
+        fetch: "readonly",
+        process: "readonly",
+      } } },
 );
