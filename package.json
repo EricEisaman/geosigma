@@ -1,0 +1,34 @@
+{
+  "name": "geosigma",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sigma GeoSpatial GeoData Visualization",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "dev:legacy": "python3 -m http.server 5173 --bind 0.0.0.0",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "depcruise": "depcruise src --config dependency-cruiser.config.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/topojson-client": "^3.1.5",
+    "dependency-cruiser": "18.9.1",
+    "eslint": "^10.17.0",
+    "sharp": "0.35.6",
+    "topojson-server": "^3.0.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "dependencies": {
+    "@babylonjs/core": "^9.40.0",
+    "earcut": "^3.3.0",
+    "topojson-client": "^3.1.0"
+  }
+}
