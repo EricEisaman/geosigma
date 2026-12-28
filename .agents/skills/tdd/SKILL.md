@@ -37,3 +37,19 @@ When the shape of that interface is itself in question (how deep the module is, 
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
 - **One slice at a time.** One seam, one test, one minimal implementation per cycle.
 - **Refactoring is not part of the loop.** It belongs to the review stage (see the `code-review` skill), not the red → green implementation cycle.
+
+## Event-driven architecture
+
+- No timeouts. No polling. Top-level requirement.
+- Completion, cancellation, failure are typed events.
+- FSM transitions carry every state change.
+- Readiness comes from events and promises.
+- Architecture test bans timeout APIs in source.
+
+## Visual architecture
+
+- HTML5 UP examples set the design standard.
+- Clean responsive Hyperspace pattern required.
+- Shell layout and interaction follow it.
+- No bare placeholder shell passes review.
+- Verify responsive behavior on dev server.

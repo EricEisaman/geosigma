@@ -72,6 +72,10 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Rendered changes require human e2e dev-server inspection, including iPad Safari and Chrome for device-facing work.
 - Preserve the clean responsive Hyperspace UI pattern.
 - Fullscreen uses an icon-only control and syncs state from fullscreenchange events.
+- Page fullscreen and 3D viewer canvas
+  fullscreen are separate icon-only
+  controls with separate state, each
+  synced from fullscreenchange events.
 - Custom GLSL and WGSL polygon shaders are allowed in Layer Designer with declared inputs.
 - Shader source saves in the Project artifact. Compile failure is an explicit error state.
 - Shader failure preserves prior Layer state and never substitutes a silent fake material.

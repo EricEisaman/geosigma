@@ -15,3 +15,19 @@ Run typechecking regularly, single test files regularly, and the full test suite
 Once done, commit your work to the current branch.
 
 Then call the Skill tool with "code-review" to review all commits made in this session. Commit any fixes on top.
+
+## Event-driven architecture
+
+- No timeouts. No polling. Top-level requirement.
+- Completion, cancellation, failure are typed events.
+- FSM transitions carry every state change.
+- Readiness comes from events and promises.
+- Architecture test bans timeout APIs in source.
+
+## Visual architecture
+
+- HTML5 UP examples set the design standard.
+- Clean responsive Hyperspace pattern required.
+- Shell layout and interaction follow it.
+- No bare placeholder shell passes review.
+- Verify responsive behavior on dev server.

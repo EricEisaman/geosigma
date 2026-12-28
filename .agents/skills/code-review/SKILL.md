@@ -87,3 +87,19 @@ A change can pass one axis and fail the other:
 - Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
 
 Reporting them separately stops one axis from masking the other.
+
+## Event-driven architecture
+
+- No timeouts. No polling. Top-level requirement.
+- Completion, cancellation, failure are typed events.
+- FSM transitions carry every state change.
+- Readiness comes from events and promises.
+- Architecture test bans timeout APIs in source.
+
+## Visual architecture
+
+- HTML5 UP examples set the design standard.
+- Clean responsive Hyperspace pattern required.
+- Shell layout and interaction follow it.
+- No bare placeholder shell passes review.
+- Verify responsive behavior on dev server.

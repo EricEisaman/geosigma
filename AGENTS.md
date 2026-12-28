@@ -25,7 +25,7 @@
 - Layer Designer advanced portrayal accepts custom shader packages for polygonal regions: a manifest plus GLSL for WebGL2 and WGSL for WebGPU, declared attributes, uniforms, and samplers, license and provenance, and a declarative fallback style. View integrates packages through Babylon ShaderMaterial only. Model validates polygon geometry and the shader manifest, workers triangulate, and compile failure puts the Layer in its error state with fallback rendering, never an app crash. Publishable Layers require both shader variants. Shader packages in the repository are development-time artifacts under the Vitest verification rider.
 - OpenSigmaData contribution begins in Layer Designer with a candidate issue opened through the GitHub API under the user's own GitHub identity, after Layer validation and duplicate search pass. GeoSigma never opens candidate issues anonymously or as a bot, never stores GitHub tokens persistently, and never uploads Dataset rows in a candidate issue. Maintainer acceptance on the issue gates any pull request invitation. The publish package remains local until acceptance.
 - GitHub candidate authorization uses a GitHub App installed on the OpenSigmaData repository with Issues read and write plus Metadata read only. Layer Designer runs the web authorization flow with PKCE. A tiny stateless exchange proxy, source in the GeoSigma repository and deployed separately from Pages, holds the client secret, accepts only allowlisted origins, exchanges code and refresh tokens only, stores nothing, and logs no tokens. Access tokens live in memory only and expire. If the proxy is down, the fallback is a prefilled issue form with the same generated body, submitted manually by the user.
-- Preserve the existing clean responsive Hyperspace UI pattern. Fullscreen and PWA support follow Microsoft Edge best practices.
+- HTML5 UP examples set the visual standard. Preserve the clean responsive Hyperspace UI pattern. Fullscreen and PWA support follow Microsoft Edge best practices.
 
 ## Agent skills
 
@@ -48,3 +48,26 @@ Single-context layout: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs
 - iPad performance is a primary design target, not a port. Touch gestures, panel layout, hardware scaling, thin instancing, freezing, and texture budgets are tuned and human-inspected on iPad Safari and Chrome before rendered changes commit.
 - Layer Designer is a web-native dataflow graph editor in the SpatialNode reference pattern: Model owns the graph of typed nodes and connections, View renders the node canvas, Controller handles gestures. Node types load, transform, filter, derive, join, aggregate, cluster, style, and output, with typed ports, cycle rejection, and event-driven dirty propagation downstream. Selected node parameters edit in an inspector form generated from node schema. The graph serializes as a JSON artifact under Vitest verification. No Qt or Python dependency enters the web app.
 - Measurement includes potential satellite-based metrics: annotation or Layer geometry sampled against satellite coverages through OGC API Coverages or EDR adapters, producing zonal statistics as a graph node output with source, acquisition time, resolution, license, and provenance declared. Candidate sources include Copernicus Sentinel, Landsat, and NASA Earthdata collections discovered through STAC catalogs.
+
+## Agent helper scripts
+
+- Agents: make helpful scripts for any
+  task where a script helps compose
+  safe code blocks.
+- Prefer short helper commands over
+  dense one-liner pipelines.
+- Helpers live in scripts/, print
+  results, then stop for inspection.
+  Reference helpers by path in blocks.
+- Verify helper output before advancing.
+- Richer PWA install is required:
+  description plus screenshots array.
+- Screenshots: wide and narrow form
+  factors, PNG, sizes, type, label.
+- Each screenshot at least 320px,
+  ratio at most 2.3, same aspect per
+  form factor.
+- Screenshots show the real shell,
+  captured after human inspection.
+- No placeholder screenshots ship.
+- Description stays under 324 chars.

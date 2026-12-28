@@ -116,3 +116,19 @@ Good interfaces make testing natural:
 ## GeoSigma project amendment
 
 Before designing modules or wiring boundaries in this repo, read the Architecture section of `AGENTS.md` and any MVC ADR in `docs/adr/`. Strict MVC adherence there is binding and gated by Vitest architecture tests, dependency-cruiser rules, and lint hooks. Module seams respect MVC layers, and the dependency-cruiser layering stub is filled with the MVC dependency rules.
+
+## Event-driven architecture
+
+- No timeouts. No polling. Top-level requirement.
+- Completion, cancellation, failure are typed events.
+- FSM transitions carry every state change.
+- Readiness comes from events and promises.
+- Architecture test bans timeout APIs in source.
+
+## Visual architecture
+
+- HTML5 UP examples set the design standard.
+- Clean responsive Hyperspace pattern required.
+- Shell layout and interaction follow it.
+- No bare placeholder shell passes review.
+- Verify responsive behavior on dev server.
