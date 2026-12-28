@@ -128,6 +128,7 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Schema `baseMap.kind` allows `osm` and `natural-earth` from the start. Designer UI offers OSM first.
 - Runtime fallback never changes saved `baseMap.kind`. Project basemap intent and runtime basemap status are separate Model facts.
 - Basemap credentials never enter the project file.
+- Deployment injects `VITE_CARTO_BASEMAP_KEY` from a GitHub Actions secret during the Pages build. Local development uses ignored `.env.local`. The built key is browser visible, so it must be origin restricted where the provider supports it and rotated if abused.
 - Unknown OSM style inside a known schema is preserved, warned in Model, runtime falls back, and export round trips it.
 - First Designer slice basemap is CARTO-hosted OSM raster tiles with dynamic LOD and Natural Earth fallback. Self-hosted tiles are required before production.
 - Binding architecture is [ADR 0001](../adr/0001-basemap-architecture.md).
