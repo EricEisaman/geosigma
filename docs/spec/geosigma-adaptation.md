@@ -295,17 +295,19 @@ Language Datasets carry native name and transliteration fields without lossy con
 
 ## 15. Tracer Ticket Order
 
-1. Foundation and gates: devcontainer, pnpm, Vite, TypeScript, MVC skeleton, Vitest, and lint.
-2. Shell and globe parity: Hyperspace shell, Babylon globe, WebGPU and WebGL2 paths, basemap fallback, fullscreen.
-3. Designer project tracer: Layer Project schema, IndexedDB catalogue, activation, draft structural sharing, preview isolated label layer, undo and redo, export and import.
-4. Datasette tracer: adapter manifest, global power plants Dataset, preview, and snapshot pin.
-5. Data Integrator: catalog, schema, license, provenance, and manual update check.
-6. Linked views and measurement: table, chart, selection sync, annotation, geodesic measurement.
-7. Persistence and export completion: GeoJSON, snapshot PNG, Markdown and HTML report.
-8. Graph Designer mode: graph load, filter, derive, style, output, inspector, and k-means example as a Design Layer mode.
-9. Candidate flow: validation, duplicate search, authorization, exchange proxy, and prefilled-form fallback.
-10. Satellite measurement: STAC discovery, coverage sampling node, and zonal statistics output.
-11. PWA, branding, README, and Pages cutover with deployment verification.
+GitHub issues are the canonical tracer order. Each item number matches its issue number.
+Designer project baseline is implemented before Tracer 3: Layer Project schema, IndexedDB catalogue, activation, draft structural sharing, preview isolated label layer, undo and redo, export and import.
+
+1. Foundation and gates (#1): devcontainer, pnpm, Vite, TypeScript, MVC skeleton, Vitest, and lint.
+2. Shell and globe parity (#2): Hyperspace shell, Babylon globe, WebGPU and WebGL2 paths, basemap fallback, fullscreen.
+3. Datasette tracer (#3): adapter manifest, global power plants Dataset, preview, and snapshot pin.
+4. Data Integrator (#4): catalog, schema, license, provenance, and manual update check.
+5. Graph Designer mode (#5): graph load, filter, derive, style, output, inspector, and k-means example as a Design Layer mode.
+6. Linked views and measurement (#6): table, chart, selection sync, annotation, geodesic measurement.
+7. Persistence and export completion (#7): GeoJSON, snapshot PNG, Markdown and HTML report.
+8. Candidate flow (#8): validation, duplicate search, authorization, exchange proxy, and prefilled-form fallback.
+9. Satellite measurement (#9): STAC discovery, coverage sampling node, and zonal statistics output.
+10. PWA, branding, README, and Pages cutover (#10) with deployment verification.
 
 ## 16. Open Questions
 
