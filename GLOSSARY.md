@@ -58,3 +58,7 @@ The one globe viewer canvas currently receiving input, Globe or Designer preview
 **Catalogue Metadata**:
 Lightweight local project metadata loaded at startup without loading inactive project payloads.
 _Avoid_: Project index, project list state, Catalog Entry
+
+**Clearance Level**:
+One of four explicit local data removal scopes: preview cache, fetched **Snapshots**, Designer **Layer Projects** with **Catalogue Metadata**, or all local data excluding app shell and bundled Natural Earth.
+_Avoid_: Cache clear, reset

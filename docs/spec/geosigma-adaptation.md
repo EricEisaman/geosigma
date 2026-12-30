@@ -268,6 +268,12 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Catalogue metadata records are separate from project payload records and write in the same IndexedDB transaction.
 - Catalogue metadata includes id, name, updated time, schema version, and optional `sourceProjectId`.
 - `sourceProjectId` is catalogue metadata only and never enters the project file.
+- Local data clearance is clean, visible, and separated into four levels in a Storage panel in Data, mirrored in the Designer storage area and never buried in a menu.
+- Clear preview cache removes temporary preview rows, search results, and sampled points. It keeps Snapshots, Layer Projects, and Catalogue Metadata.
+- Clear fetched data removes all pinned Snapshots and Dataset artifacts. It keeps Layer Projects and Catalogue Metadata.
+- Clear Designer projects removes Layer Projects, drafts, and Catalogue Metadata. It keeps fetched Snapshots.
+- Clear all local data removes preview cache, Snapshots, Layer Projects, drafts, and Catalogue Metadata. It does not clear the app shell or bundled Natural Earth basemap.
+- Each clearance button shows count and size where known, is disabled when empty, and confirmation names exactly what is removed and what is kept. Clear fetched data confirmation lists affected Layer Projects before removal. Referencing graph layers then show explicit missing Snapshot error, never silent refetch.
 - Project export and import are first slice requirements. Export is the durable copy the user controls.
 - Project file is a single JSON document with top level `schemaVersion`, metadata `id`, `name`, `createdAt`, `updatedAt`, project `baseMap`, ordered design layers, and embedded `snapshots` plus `catalogEntries` provenance when graph layers reference Snapshots.
 - Project export embeds referenced Snapshots and Catalog Entry provenance by default. Import restores Snapshots as local copies, preserves content hash and source identity, and remaps graph references.
