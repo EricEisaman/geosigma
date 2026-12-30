@@ -423,6 +423,36 @@ describe("Dataset rows and preview", () => {
     }
   });
 
+  it("accepts a short last cursor page", () => {
+    const rows = solarRows();
+    const points = Array.from(
+      { length: 102 },
+      (_, index) => ({
+        longitude: -70 + index / 1000,
+        latitude: 44,
+      }),
+    );
+    const result = createDatasetPreview(entry, {
+      fetchedAt: "2026-12-30T18:00:00Z",
+      totalRowCount: 33643,
+      filteredRowCount: 102,
+      fetchedBytes: 1234,
+      exploration: {
+        ...emptyDatasetExploration,
+        pageCursor: "page-2",
+      },
+      facets: [],
+      rows,
+      points,
+      nextPageCursor: null,
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.rows).toHaveLength(2);
+      expect(result.value.nextPageCursor).toBeNull();
+    }
+  });
+
   it("rejects preview page and point count drift", () => {
     const rows = solarRows();
     const result = createDatasetPreview(entry, {
@@ -440,7 +470,7 @@ describe("Dataset rows and preview", () => {
     if (!result.ok) {
       const errors = result.errors.join("\n");
       expect(errors).toContain(
-        "preview rows must contain 2 rows",
+        "preview rows must contain a valid page",
       );
       expect(errors).toContain(
         "Dataset point count must match row count",

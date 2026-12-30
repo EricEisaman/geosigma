@@ -524,20 +524,33 @@ export function createDatasetPreview(
     errors.push(...facets.errors);
   }
 
-  const expectedRows = filteredValid
+  const maxPageRows = filteredValid
     ? Math.min(
         input.filteredRowCount,
         entry.snapshotPolicy.previewRows,
       )
     : 0;
-  if (
-    !Array.isArray(input.rows) ||
-    input.rows.length !== expectedRows
-  ) {
+  const pageRowCount = Array.isArray(input.rows)
+    ? input.rows.length
+    : -1;
+  const validPageRowCount =
+    filteredValid &&
+    pageRowCount >= 0 &&
+    pageRowCount <= maxPageRows &&
+    (input.filteredRowCount > 0
+      ? pageRowCount > 0
+      : pageRowCount === 0) &&
+    (input.filteredRowCount >
+    entry.snapshotPolicy.previewRows
+      ? nextPageCursor === null ||
+        pageRowCount ===
+          entry.snapshotPolicy.previewRows
+      : pageRowCount === input.filteredRowCount);
+  if (!validPageRowCount) {
     errors.push(
-      "preview rows must contain " +
-        String(expectedRows) +
-        " rows for this page",
+      "preview rows must contain a valid page of at most " +
+        String(maxPageRows) +
+        " rows",
     );
   }
   let previewRows: readonly DatasetRow[] = [];
