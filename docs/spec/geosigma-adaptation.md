@@ -16,7 +16,10 @@ Code, contracts, and Dataset metadata stay greppable in plain text where practic
 GLOSSARY.md is canonical for product language.
 
 - Data Source: an external provider or service that publishes data.
-- Dataset: a versioned, described collection obtained from a Data Source.
+- Catalog Entry: a validated manifest describing one obtainable Dataset query, file, or record version. It carries no data rows and is not Catalogue Metadata.
+- Dataset: a versioned, described collection obtained from a Data Source through a Catalog Entry.
+- Snapshot: an immutable local artifact created by pinning a Dataset. Only a Snapshot enters a Layer Designer graph load node.
+- Pin: the explicit user action that fetches a Catalog Entry into a Snapshot.
 - Layer: a Project-owned visual and analytical unit, derived from Datasets, rules, geometry, style, or plugin payload.
 - Project: the saved workspace containing Layers, graphs, annotations, views, and exports.
 - Layer Project: a Designer project document containing metadata, project `baseMap`, and ordered Design Layers.
@@ -24,7 +27,7 @@ GLOSSARY.md is canonical for product language.
 - BaseMap: project level basemap object under design layers. It is not a Design Layer.
 - Draft: an unsaved Model branch edited by structural sharing while the active project remains untouched.
 - Preview Mode: Model state where the embedded globe renders basemap plus the current Design Layer only.
-- Catalogue Metadata: lightweight local project metadata loaded at startup without loading inactive project payloads.
+- Catalogue Metadata: lightweight local project metadata loaded at startup without loading inactive project payloads. Project catalogue only.
 
 New product terms enter GLOSSARY.md before use in code or tickets.
 
@@ -32,18 +35,18 @@ New product terms enter GLOSSARY.md before use in code or tickets.
 
 One Model feeds the product parts. All state lives in Model, and Controller is the only manipulator.
 
-- Data Visualizer: globe, linked table and chart, place search, measurement, and snapshot export.
-- Data Integrator: discover, preview, pin, update-check, and describe Datasets from Data Sources.
-- Data Layer Designer: own fullscreen application embedding the globe viewer. First slice edits label Design Layers in a Layer Project with preview, draft, undo, IndexedDB storage, export, and import. Dataflow graph editing is a future Design Layer mode.
+- Data Visualizer: globe, linked table and chart, place search, measurement, and globe image export.
+- Data Integrator: browse Catalog Entries, search Zenodo, preview, pin Snapshots, update-check, and describe Datasets from Data Sources.
+- Data Layer Designer: own fullscreen application embedding the globe viewer. First slice edits label Design Layers in a Layer Project with preview, draft, undo, IndexedDB storage, export, and import. Alpha adds a graph Design Layer mode whose load node accepts pinned Snapshots only, with a load, style, output template for simple Dataset rendering.
 
 No part owns a private copy of Project data. Views render Model state and emit intents. Embedded globe viewer is passive.
-Example Layer: user-defined ETL and formulas plus k-means clustering over a pinned Dataset.
+Example Layer: user-defined ETL and formulas plus k-means clustering over a pinned Snapshot.
 
 ## 4. Users and Access
 
 - Student: loads a Dataset, builds a Layer, reads the table, and exports a report.
 - Teacher: prepares a Project, checks provenance, and reviews student exports.
-- Researcher: pins snapshots, audits schemas, and reproduces transformations from the graph.
+- Researcher: pins Snapshots, audits schemas, and reproduces transformations from the graph.
 
 Keyboard operation, visible focus, and table alternatives are required for core flows.
 UI strings are externalized from the first slice, English first, with locale number and date formatting.
@@ -63,7 +66,7 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Model is immutable. Controller edits by structural sharing: only the changed path is copied, everything else is reused by reference.
 - Designer is its own fullscreen enabled application embedding the same globe viewer used by the Globe application.
 - Embedded globe viewer is a passive rendering adapter and owns no application state.
-- FSM covers app mode, loading, graph execution, basemap fallback, update check, and candidate flow.
+- FSM covers app mode, loading, catalog search, Dataset preview, pin, data worker parse and hash, graph execution, basemap fallback, update check, and candidate flow.
 - Invalid FSM transitions are rejected and covered by Vitest.
 - ECS is a derived render projection for globe entities, components, and systems.
 - Model remains source of truth. ECS never becomes a second Project store.
@@ -71,6 +74,8 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Intensive or blocking work runs in a standard worker or a Rust WASM worker.
 - Multiple Rust crates and workers are allowed as orthogonal compute needs arise.
 - Worker contracts use typed messages with explicit result and error events.
+- Data file parse, validation, canonicalization, and Snapshot hashing run in a dedicated data worker.
+- Curated Catalog Entry manifests are Model-owned TypeScript modules. One runtime validator admits curated entries and live Zenodo candidates.
 - Development-time model artifacts are JSON or TypeScript and verified by Vitest.
 - Runtime Project artifacts are schema-validated before Model admission.
 - AGENTS.md riders are binding. Installed agent skills live under .agents/skills.
@@ -103,15 +108,36 @@ Language Datasets carry native name and transliteration fields without lossy con
 - GeoJSON is the interchange shape for vector features unless a standard path fits better.
 - CRS, units, missing-value meaning, license, and attribution travel with every Dataset.
 - Units use UCUM codes where a unit applies.
-- Data adapters are declared in JSON or TypeScript manifests, never buried in View code.
-- Adapter manifest fields: id, title, provider, homepage, license, attribution, access kind, endpoint, format, schema, geometry field, time field, update cadence, snapshot policy, and terms URL.
-- Datasette remote JSON API is the first integration path.
-- Global power plants is the first Dataset through that path.
-- Datasette queries are declared templates with explicit pagination and surfaced row limits.
-- Dataset scope includes economic, finance, industrial, agricultural, language, natural-resource, and other open geospatial data.
-- Pinned snapshots record source hash, fetch time, schema, extent, and feature count.
-- Update check is a manual user event with schema, count, and extent diff summary.
-- Refresh requires user confirmation and creates a new snapshot version.
+- Catalog taxonomy has four independent axes: category, access kind, format, and geometry kind.
+- Category is subject category. Alpha scope includes economic, finance, industrial, agricultural, language, natural-resource, and other open geospatial data.
+- Alpha implements three access paths: `datasette-api`, `static-url`, and `repository-api` for Zenodo. The catalog ships no unavailable placeholder entries.
+- Alpha formats are Datasette JSON rows normalized to Dataset table shape, GeoJSON, and CSV.
+- Geometry kind taxonomy is point, line, polygon, raster, grid, and none. Alpha Dataset rendering is point only.
+- Data adapters are declared as Catalog Entry manifests, never buried in View code.
+- Catalog Entry identity is a stable `catalogEntryId` in provider and dataset slug form. Manifest `schemaVersion` is 1. Manifest revision is separate from Snapshot content hash.
+- Catalog Entry manifest fields: `catalogEntryId`, title, category, access kind, format, geometry kind, provider, homepage, license, attribution, terms URL, endpoint or asset path or repository record and file, declared schema fields with type and unit where applicable, geometry field, time field, query template where applicable, update cadence, and snapshot policy.
+- Manifest validation before catalog admission rejects unknown axis values, missing license or attribution, duplicate schema fields, and declared geometry or time fields absent from schema. No inferred license. No silent schema repair.
+- Alpha pin-able license families are CC0, PDDL, public domain with explicit source statement, CC-BY, CC-BY-SA, ODbL, MIT, and Apache-2.0, with exact SPDX identifier recorded where one exists. NonCommercial, NoDerivatives, custom, and unknown licenses are not pin-able in alpha.
+- Attribution is generated from title, creators or provider, version DOI or homepage, and license. It appears in Data preview, Designer layer inspector, and export provenance. Share-alike entries carry an explicit share-alike flag.
+- Preview shows metadata, schema, license and attribution, file size or query count, extent, first 100 rows, and a deterministic stride sample of at most 10,000 points. Preview creates no Snapshot and no Designer input.
+- Pin caps are 20 MB fetched payload and 100,000 Snapshot rows. Exceeding a cap is explicit unsupported with a refine path. No truncated pin.
+- Snapshot records schema, rows, geometry, provenance, fetch time, extent, and feature count. Source checksum is recorded separately where the source provides one.
+- Snapshot `contentHash` is SHA-256 hex over canonical JSON of schema, rows in source order, and geometry, with sorted object keys and excluding local ids and timestamps.
+- Update check is a manual user event with schema, count, extent, source version, and checksum diff summary where applicable.
+- Refresh requires user confirmation and creates a new Snapshot. The old Snapshot remains. No silent Dataset refresh under an existing Layer.
+- Datasette remote JSON API is the first integration path. Global power plants is the first Dataset through that path.
+- Datasette queries are declared templates with explicit pagination, count, and surfaced row limits. Exact endpoint and schema are verified and recorded before the entry ships.
+- Static GeoJSON alpha entry is a verified `static-url` GeoJSON Catalog Entry with point geometry and a time field, candidate 【entity-USGS¦canonical_name=USGS】 earthquakes, shipped only after endpoint, CORS, license, attribution, and schema are recorded from the real source.
+- Bundled Natural Earth remains BaseMap and label source in alpha, not a catalog Dataset. Local-file import is a later access kind, not an alpha Catalog Entry.
+- Zenodo integration is a hard alpha requirement: curated Zenodo Catalog Entries plus constrained live Zenodo search in Data Integrator.
+- Zenodo live search is constrained to open-access dataset records and supported file formats, with explicit pagination at the anonymous page size and a rate-limit error state from response headers. No retry loop coordinates state.
+- Zenodo search results become candidate Catalog Entries only after passing the same manifest validation as curated entries. Unsupported results are filtered out or shown with an explicit unsupported reason, never fake preview.
+- One Zenodo Catalog Entry is one record version plus one selected file. Pin records version DOI, record id, file key, checksum, and concept DOI. Concept DOI is used only for discovery and update check, never pinned as latest silently.
+- Zenodo alpha files are GeoJSON and CSV only. Curated entries declare schema, geometry field, and time field. Live-search entries inspect CSV header or GeoJSON properties for preview, then the user confirms geometry, latitude and longitude, and time fields before pin. No silent schema inference admission.
+- Zenodo zip, shapefile, NetCDF, GeoTIFF, and Parquet files are later adapters or Pyodide prototype gate material, not alpha pin paths.
+- Only open-access Zenodo records with a present, allowlisted license are pin-able. Restricted, closed, embargoed, and unknown-license records are not pin-able. Zenodo metadata CC0 never implies file license.
+- Zenodo update check resolves the concept record to the latest version and diffs version DOI, file checksum, size, and schema.
+- Zenodo access is keyless public access with no token in the client. API CORS and file download CORS are probed separately from the deployed origin before Zenodo search or entries ship.
 - Designer Layer Projects persist in IndexedDB with explicit quota and eviction status. Snapshots persist with explicit quota errors.
 - Portable Layer Project export and import use the single JSON schema-validated artifact shape defined in Persistence.
 
@@ -191,15 +217,23 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Controller commands cover project create, activate, import, replace, export, delete, save draft, discard draft, layer select, add, delete, move, rename, visible, opacity, label rule add, remove, preview label toggle, set `baseMap`, set preview mode, undo, redo, camera changed, and label picked.
 
 
-- Layer Designer first slice is a fullscreen layer project editor with embedded globe preview. Dataflow graph editing in the SpatialNode reference pattern is a future design layer mode, not first slice UI.
-- No Qt or Python dependency enters the web app.
+- Layer Designer first slice is a fullscreen layer project editor with embedded globe preview. Alpha graph mode is a Design Layer mode in the SpatialNode reference pattern, entered through pinned Snapshots and the load, style, output template.
+- Alpha has no separate non-graph Dataset Design Layer kind. Simple Dataset rendering is the load, style, output template, so the simple case does not require manual graph building.
+- Data section Add to Designer creates a graph Design Layer in the draft if a draft exists, else starts a draft from the active project. With no active project, it prompts to create or activate a Layer Project first and keeps the Snapshot pinned.
+- Designer Add Graph Layer load node picker lists pinned Snapshots only. Pin from Catalog inside Designer uses the same catalog state as Data Integrator, then selects the new Snapshot.
+- Graph load node references Snapshot by `snapshotId`, `contentHash`, and `catalogEntryId`. Missing Snapshot or hash mismatch is an explicit error, never a silent live refetch.
+- Alpha Dataset graph output renders points only. Template style is constant color and size by default, optional color-by categorical field, optional size-by numeric field, with legend and attribution in the output. No choropleth in alpha.
+- Polygon shader packages remain future advanced portrayal, not an alpha Dataset path.
+- No Qt dependency enters the web app. No Python dependency enters the alpha critical path.
+- Pyodide is a gated possibility for a future graph compute node only: lazy-loaded in a worker after explicit user enable, never in Designer UI, data adapters, persistence, or shell startup.
+- Pyodide prototype gate requires measured bundle size, startup, memory, and iPad performance, a deterministic result and error contract, and a TypeScript or Rust fallback node with the same ports. Until the gate passes, no Pyodide code ships in alpha.
 - Model owns the graph of typed nodes and connections. View renders the node canvas. Controller handles gestures.
 - Node types: load, transform, filter, derive, join, aggregate, cluster, style, and output.
 - Port types include Dataset, Geometry, Table, Coverage, Style, and Scalar.
 - Connection validation and cycle rejection happen before Model admission.
 - Execution uses event-driven dirty propagation downstream from changed nodes.
 - Graph execution FSM states include idle, running, error, and complete.
-- Worker and Rust WASM nodes report through typed result and error events.
+- Worker and Rust WASM nodes report through typed result and error events. Graph load reads the Snapshot artifact, not the network.
 - Selected node parameters edit in an inspector form generated from node schema.
 - Derive nodes support user-defined ETL formulas with located validation errors.
 - Formula errors name node, port, and field. Invalid formulas never run silently.
@@ -226,6 +260,7 @@ Language Datasets carry native name and transliteration fields without lossy con
 ## 11. Persistence, Export, and Report
 
 - Designer Layer Projects persist in IndexedDB. Snapshots, graphs, and annotations persist as schema versioned local artifacts. Runtime view state is Model only and is not saved project data.
+- Snapshot is a separate IndexedDB artifact referenced by graph load nodes. Inactive Snapshot payloads stay out of Model until a referencing project activates.
 <!-- designer-persistence -->
 - Designer project storage is IndexedDB through a Controller storage adapter.
 - IndexedDB is evictable local storage, not durable storage, especially on iPad.
@@ -234,9 +269,10 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Catalogue metadata includes id, name, updated time, schema version, and optional `sourceProjectId`.
 - `sourceProjectId` is catalogue metadata only and never enters the project file.
 - Project export and import are first slice requirements. Export is the durable copy the user controls.
-- Project file is a single JSON document with top level `schemaVersion`, metadata `id`, `name`, `createdAt`, `updatedAt`, project `baseMap`, and ordered design layers.
-- Author and general provenance are deferred. Credentials never enter the project file.
-- Import creates a copy with a new id by default. Replace is explicit and separate. Silent overwrite is prohibited.
+- Project file is a single JSON document with top level `schemaVersion`, metadata `id`, `name`, `createdAt`, `updatedAt`, project `baseMap`, ordered design layers, and embedded `snapshots` plus `catalogEntries` provenance when graph layers reference Snapshots.
+- Project export embeds referenced Snapshots and Catalog Entry provenance by default. Import restores Snapshots as local copies, preserves content hash and source identity, and remaps graph references.
+- Author provenance is deferred. Dataset provenance from Catalog Entry and Snapshot is not deferred. Credentials never enter the project file.
+- Import creates a copy with a new id by default, with Snapshot local ids remapped. Replace is explicit and separate. Silent overwrite is prohibited.
 - Newer unknown `schemaVersion` is rejected. Best effort loading is prohibited.
 - Older known schema versions migrate stepwise through Controller before activation.
 - Unknown layer kinds inside a known schema are preserved opaque, marked unsupported, blocked from preview and editing, and round tripped on export.
@@ -244,7 +280,7 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Import validates schema and license notices before Model admission.
 - Import conflicts follow copy by default and explicit replace only.
 - Layer export includes GeoJSON plus metadata, license, attribution, and provenance.
-- Globe snapshot exports PNG with basemap and Layer attribution rendered into the image.
+- Globe image export writes PNG with basemap and Layer attribution rendered into the image.
 - Project report exports Markdown and HTML for classroom submission and researcher appendix.
 - Report includes Layer metadata, licenses, provenance, charts, measurement context, and candidate issue links.
 
@@ -279,9 +315,9 @@ Language Datasets carry native name and transliteration fields without lossy con
 
 ## 14. Quality Gates
 
-- Vitest covers Model logic, FSM transitions, adapter manifests, artifact round-trips, and graph execution.
+- Vitest covers Model logic, FSM transitions, Catalog Entry manifests, artifact round-trips, and graph execution.
 - Lint enforces MVC import boundaries and bans timeout-based coordination where practical.
-- Strict TypeScript governs Model contracts, worker messages, and adapter manifests.
+- Strict TypeScript governs Model contracts, worker messages, and Catalog Entry manifests.
 - Rendered changes require human e2e dev-server inspection before commit.
 - Device-facing rendered changes require iPad inspection before commit.
 - Accessibility checks cover keyboard flow, visible focus, contrast, and table alternatives.
@@ -300,11 +336,11 @@ Designer project baseline is implemented before Tracer 3: Layer Project schema, 
 
 1. Foundation and gates (#1): devcontainer, pnpm, Vite, TypeScript, MVC skeleton, Vitest, and lint.
 2. Shell and globe parity (#2): Hyperspace shell, Babylon globe, WebGPU and WebGL2 paths, basemap fallback, fullscreen.
-3. Datasette tracer (#3): adapter manifest, global power plants Dataset, preview, and snapshot pin.
-4. Data Integrator (#4): catalog, schema, license, provenance, and manual update check.
-5. Graph Designer mode (#5): graph load, filter, derive, style, output, inspector, and k-means example as a Design Layer mode.
+3. Datasette tracer (#3): Catalog Entry manifest and validator, global power plants Dataset, preview, Snapshot pin, and data worker parse and hash.
+4. Data Integrator catalog (#4): catalog taxonomy, static GeoJSON entry, Zenodo curated entries and constrained live search, schema, license allowlist, attribution, provenance, and manual update check.
+5. Graph Designer mode (#5): pinned Snapshot load node, load style output template, filter, derive, style, output, inspector, point rendering, and k-means example as a Design Layer mode.
 6. Linked views and measurement (#6): table, chart, selection sync, annotation, geodesic measurement.
-7. Persistence and export completion (#7): GeoJSON, snapshot PNG, Markdown and HTML report.
+7. Persistence and export completion (#7): GeoJSON, globe image PNG, Markdown and HTML report.
 8. Candidate flow (#8): validation, duplicate search, authorization, exchange proxy, and prefilled-form fallback.
 9. Satellite measurement (#9): STAC discovery, coverage sampling node, and zonal statistics output.
 10. PWA, branding, README, and Pages cutover (#10) with deployment verification.
@@ -313,7 +349,9 @@ Designer project baseline is implemented before Tracer 3: Layer Project schema, 
 
 - Self-hosted OSM tile provider, terms, and attribution placement before production.
 - Exact Datasette endpoint and schema for the global power plants Dataset.
-- Adapter manifest schema version 1 freeze after the Datasette tracer.
+- Catalog Entry manifest field freeze after Datasette, static GeoJSON, and Zenodo tracers prove `schemaVersion` 1.
+- Exact static GeoJSON endpoint, CORS, license, attribution, and schema for the alpha point and time entry.
+- Zenodo API and file download CORS probe result from the deployed Pages origin, plus curated Zenodo seed record versions and files.
 - Numeric iPad performance budgets after baseline device measurement.
 - Legacy parity checklist from the index.html audit before shell replacement.
 - OpenSigmaData categories and interchange specification.
@@ -327,7 +365,10 @@ Designer project baseline is implemented before Tracer 3: Layer Project schema, 
 
 - No hosted Project backend in the first adaptation.
 - No anonymous or bot candidate submission.
-- No Three.js, Qt, or Python runtime in the web app.
+- No Three.js or Qt in the web app. No Python runtime in alpha. Pyodide only through the future graph compute node gate.
+- No live Data Source node in the Designer graph. Load node accepts pinned Snapshots only.
+- No truncated pin, inferred license, or silent schema repair.
+- No non-point Dataset rendering or choropleth in alpha.
 - No silent Dataset refresh under an existing Layer.
 - No timeout-based state coordination.
 - No badge, shield, or README claim without a live source.
