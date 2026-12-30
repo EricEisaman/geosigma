@@ -8,6 +8,7 @@
       "components": "clippy,rustfmt",
       "targets": "wasm32-unknown-unknown"
     },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
     "ghcr.io/devcontainers/features/git-lfs:1": {}
   },
   "forwardPorts": [5173],
