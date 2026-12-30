@@ -119,7 +119,13 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Manifest validation before catalog admission rejects unknown axis values, missing license or attribution, duplicate schema fields, and declared geometry or time fields absent from schema. No inferred license. No silent schema repair.
 - Alpha pin-able license families are CC0, PDDL, public domain with explicit source statement, CC-BY, CC-BY-SA, ODbL, MIT, and Apache-2.0, with exact SPDX identifier recorded where one exists. NonCommercial, NoDerivatives, custom, and unknown licenses are not pin-able in alpha.
 - Attribution is generated from title, creators or provider, version DOI or homepage, and license. It appears in Data preview, Designer layer inspector, and export provenance. Share-alike entries carry an explicit share-alike flag.
-- Preview shows metadata, schema, license and attribution, file size or query count, extent, first 100 rows, and a deterministic stride sample of at most 10,000 points. Preview creates no Snapshot and no Designer input.
+- Preview shows metadata, schema, license and attribution, file size or query count, extent, a page of 100 rows, and a deterministic stride sample of at most 10,000 points. Preview creates no Snapshot and no Designer input.
+- Preview exploration follows Datasette table-first design: raw rows stay in a straightforward grid with column name, type, and unit visible; metadata, license, attribution, total row count, filtered row count, extent, and query state stay above the table; globe points are a linked view, never a replacement for the table.
+- Suggested facets and facet-by-column controls sit above the table for categorical fields. Each facet lists values with counts. Selecting a facet value applies an explicit filter and recomputes table rows, other facet counts, extent, and sampled points from the same exploration state.
+- Filters are visible editable controls above facets and table, each naming column, operator, and value with a remove control. No hidden filter state. Alpha operators are exact, contains, greater than, greater than or equal, less than, less than or equal, is null, and is not null where the source adapter supports them.
+- Column sorting and cursor pagination are explicit exploration state. Preview page size is 100 rows. Exploration state is shareable in the URL with Catalog Entry, filters, facet fields, sort, and page cursor; opening a shared link restores preview exploration and never pins by itself.
+- Current exploration query export links for CSV and JSON appear above and below the table where the source supports them, labeled as source query export and distinct from Pin.
+- Pin scope is explicit. Pin full Dataset ignores exploration filters. Pin filtered Dataset appears only when filters are active, fetches all filtered rows without page or sort state, and records the filter query in Snapshot provenance. Facets, sort, and page cursor never change Snapshot content silently.
 - Pin caps are 20 MB fetched payload and 100,000 Snapshot rows. Exceeding a cap is explicit unsupported with a refine path. No truncated pin.
 - Snapshot records schema, rows, geometry, provenance, fetch time, extent, and feature count. Source checksum is recorded separately where the source provides one.
 - Snapshot `contentHash` is SHA-256 hex over canonical JSON of schema, rows in source order, and geometry, with sorted object keys and excluding local ids and timestamps.
@@ -342,7 +348,7 @@ Designer project baseline is implemented before Tracer 3: Layer Project schema, 
 
 1. Foundation and gates (#1): devcontainer, pnpm, Vite, TypeScript, MVC skeleton, Vitest, and lint.
 2. Shell and globe parity (#2): Hyperspace shell, Babylon globe, WebGPU and WebGL2 paths, basemap fallback, fullscreen.
-3. Datasette tracer (#3): Catalog Entry manifest and validator, global power plants Dataset, preview, Snapshot pin, and data worker parse and hash.
+3. Datasette tracer (#3): Catalog Entry manifest and validator, global power plants Dataset, Datasette-style preview exploration with facets, filters, sort, pagination, shareable URL state, and source query export, Snapshot pin, and data worker parse and hash.
 4. Data Integrator catalog (#4): catalog taxonomy, static GeoJSON entry, Zenodo curated entries and constrained live search, schema, license allowlist, attribution, provenance, and manual update check.
 5. Graph Designer mode (#5): pinned Snapshot load node, load style output template, filter, derive, style, output, inspector, point rendering, and k-means example as a Design Layer mode.
 6. Linked views and measurement (#6): table, chart, selection sync, annotation, geodesic measurement.
