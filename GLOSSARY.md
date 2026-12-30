@@ -5,12 +5,24 @@ GeoSigma is a geospatial data environment where students, teachers, and research
 ## Language
 
 **Data Source**:
-An external origin that **Datasets** are imported from, such as a Datasette instance, a file, or an OpenSigmaData directory.
+An external origin that **Datasets** are obtained from, such as a Datasette instance, the Zenodo repository, a static file URL, or an OpenSigmaData directory.
 _Avoid_: Feed, endpoint
 
+**Catalog Entry**:
+A validated manifest describing one obtainable **Dataset** query, file, or record version, with category, access kind, format, geometry kind, schema, license, attribution, provenance, and snapshot policy. It carries no data rows.
+_Avoid_: Listing, Catalogue Metadata
+
 **Dataset**:
-Records imported from a **Data Source** into a **Project**, carrying their schema and provenance.
+A versioned, described collection obtained from a **Data Source** through a **Catalog Entry**, carrying schema and provenance. Preview does not make it a Designer input.
 _Avoid_: Table, collection
+
+**Snapshot**:
+An immutable local artifact created by pinning a **Dataset**, holding rows, schema, geometry, provenance, fetch time, and content hash. Only a **Snapshot** enters a Layer Designer graph load node.
+_Avoid_: Cache, copy
+
+**Pin**:
+The explicit user action that fetches a **Catalog Entry** into a **Snapshot**. Refresh pins a new **Snapshot** and never mutates the old one.
+_Avoid_: Import, download
 
 **Layer**:
 A renderable, toggleable result in a **Project**, built from **Datasets**, rules, geometry, style, or plugin payload.
@@ -45,4 +57,4 @@ The one globe viewer canvas currently receiving input, Globe or Designer preview
 
 **Catalogue Metadata**:
 Lightweight local project metadata loaded at startup without loading inactive project payloads.
-_Avoid_: Project index, project list state
+_Avoid_: Project index, project list state, Catalog Entry
