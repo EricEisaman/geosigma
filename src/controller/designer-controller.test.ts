@@ -365,7 +365,7 @@ describe("designer controller", () => {
     expect(datasetPresentation(model, "dataset-2")).toMatchObject({
       tooltipFields: ["name", "capacity_mw"],
       clusterVisualScale: 2.25,
-      color: "#123abc",
+      color: "#ff2e8c",
     });
     expect(datasetPresentation(model, "dataset-3")).toMatchObject({
       tooltipFields: ["magnitude"],
@@ -613,7 +613,7 @@ describe("designer controller", () => {
     });
   });
 
-  it("syncs full Presentation for same power plant source", () => {
+  it("syncs Presentation except color by source", () => {
     let model = addDatasetLayer(
       created(),
       "us-power-plants",
@@ -664,11 +664,18 @@ describe("designer controller", () => {
       "chinese-power-plants",
       true,
     ).model;
-    expect(
-      datasetPresentation(model, "us-power-plants"),
-    ).toEqual(
+    expect({
+      ...datasetPresentation(model, "us-power-plants"),
+      color: datasetPresentation(
+        model,
+        "chinese-power-plants",
+      ).color,
+    }).toEqual(
       datasetPresentation(model, "chinese-power-plants"),
     );
+    expect(
+      datasetPresentation(model, "us-power-plants").color,
+    ).toBe("#7c3aed");
     expect(
       effectiveClusterCount(
         datasetPresentation(model, "us-power-plants"),
@@ -684,21 +691,35 @@ describe("designer controller", () => {
       "chinese-power-plants",
       "elbow",
     ).model;
-    expect(
-      datasetPresentation(model, "us-power-plants"),
-    ).toEqual(
+    expect({
+      ...datasetPresentation(model, "us-power-plants"),
+      color: datasetPresentation(
+        model,
+        "chinese-power-plants",
+      ).color,
+    }).toEqual(
       datasetPresentation(model, "chinese-power-plants"),
     );
+    expect(
+      datasetPresentation(model, "us-power-plants").color,
+    ).toBe("#7c3aed");
     model = adjustDatasetLayerClusterCount(
       model,
       "chinese-power-plants",
       1,
     ).model;
-    expect(
-      datasetPresentation(model, "us-power-plants"),
-    ).toEqual(
+    expect({
+      ...datasetPresentation(model, "us-power-plants"),
+      color: datasetPresentation(
+        model,
+        "chinese-power-plants",
+      ).color,
+    }).toEqual(
       datasetPresentation(model, "chinese-power-plants"),
     );
+    expect(
+      datasetPresentation(model, "us-power-plants").color,
+    ).toBe("#7c3aed");
     model = setDatasetLayerTooltipField(
       model,
       "chinese-power-plants",
@@ -710,11 +731,18 @@ describe("designer controller", () => {
       "chinese-power-plants",
       2.5,
     ).model;
-    expect(
-      datasetPresentation(model, "us-power-plants"),
-    ).toEqual(
+    expect({
+      ...datasetPresentation(model, "us-power-plants"),
+      color: datasetPresentation(
+        model,
+        "chinese-power-plants",
+      ).color,
+    }).toEqual(
       datasetPresentation(model, "chinese-power-plants"),
     );
+    expect(
+      datasetPresentation(model, "us-power-plants").color,
+    ).toBe("#7c3aed");
     model = addDatasetLayer(
       model,
       "more-power-plants",
@@ -726,7 +754,7 @@ describe("designer controller", () => {
       "more-power-plants",
     );
     expect(inherited).toMatchObject({
-      color: "#00d4ff",
+      color: "#ff2e8c",
       tooltipsEnabled: true,
       clusteringEnabled: true,
       clusterMethod: "elbow",
