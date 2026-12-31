@@ -300,6 +300,15 @@ p { line-height: 1.7; }
 .dataset-tooltip-value {
   overflow-wrap: anywhere;
 }
+.dataset-tooltip-title {
+  font-weight: 700;
+}
+.dataset-tooltip-count {
+  color: rgba(255, 255, 255, 0.62);
+}
+.dataset-tooltip-count:not(:last-child) {
+  margin-bottom: 0.35rem;
+}
 
 .status {
   margin: 1.5rem 0 0;
@@ -345,7 +354,7 @@ p { line-height: 1.7; }
   );
 }
 
-#layers { background: #5052b5; }
+#projects { background: #5052b5; }
 #data { background: #b74e91; }
 #design { background: #5e42a6; }
 

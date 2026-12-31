@@ -9,6 +9,7 @@ export type PointCluster = {
   readonly longitude: number;
   readonly latitude: number;
   readonly count: number;
+  readonly memberIndices: readonly number[];
 };
 
 type Vector = readonly [number, number, number];
@@ -277,15 +278,19 @@ export function clusterPoints(
   if (points.length === 0) return [];
   const vectors = points.map(toVector);
   const run = runKMeans(vectors, requestedK);
-  const counts = run.centers.map(() => 0);
-  run.assignments.forEach((assignment) => {
-    counts[assignment] = (counts[assignment] ?? 0) + 1;
+  const memberIndices = run.centers.map((): number[] => []);
+  run.assignments.forEach((assignment, index) => {
+    memberIndices[assignment]?.push(index);
   });
   return run.centers
-    .map((center, index) => ({
-      ...fromVector(center),
-      count: counts[index] ?? 0,
-    }))
+    .map((center, index) => {
+      const members = memberIndices[index] ?? [];
+      return {
+        ...fromVector(center),
+        count: members.length,
+        memberIndices: members,
+      };
+    })
     .filter((cluster) => cluster.count > 0)
     .sort(
       (a, b) =>

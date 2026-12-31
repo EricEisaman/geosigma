@@ -1,6 +1,7 @@
 import { chooseClusterCount } from "../model/kmeans";
 import {
   catalogueMetadataFor,
+  datasetSourceSyncEnabled,
   effectiveClusterCount,
   isDatasetLayer,
   isSupportedLayer,
@@ -9,6 +10,7 @@ import {
   type BaseMap,
   type CatalogueMetadata,
   type ClusterMethod,
+  type DatasetDesignLayer,
   type DatasetLayerPayload,
   type DatasetLayerPresentation,
   type DesignLayer,
@@ -259,6 +261,119 @@ export function setLayerOpacity(
   );
 }
 
+function datasetLayerById(
+  project: LayerProject,
+  layerId: string,
+): DatasetDesignLayer | null {
+  const layer = project.layers.find(
+    (item) => item.id === layerId,
+  );
+  return layer !== undefined && isDatasetLayer(layer)
+    ? layer
+    : null;
+}
+
+function sameSourceLayers(
+  project: LayerProject,
+  catalogEntryId: string,
+): readonly DatasetDesignLayer[] {
+  return project.layers.filter(
+    (layer): layer is DatasetDesignLayer =>
+      isDatasetLayer(layer) &&
+      layer.payload.source.catalogEntryId === catalogEntryId,
+  );
+}
+
+function sameTooltipFields(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((field, index) => field === right[index])
+  );
+}
+
+function clampedClusterCount(
+  value: number | null,
+  pointCount: number,
+): number | null {
+  return value === null || pointCount === 0
+    ? null
+    : Math.min(value, pointCount);
+}
+
+function syncedPresentationForLayer(
+  source: DatasetLayerPresentation,
+  pointCount: number,
+): DatasetLayerPresentation {
+  const automaticClusterCount = clampedClusterCount(
+    source.automaticClusterCount,
+    pointCount,
+  );
+  const clusterCountOverride = clampedClusterCount(
+    source.clusterCountOverride,
+    pointCount,
+  );
+  return {
+    ...source,
+    clusteringEnabled:
+      source.clusteringEnabled &&
+      pointCount > 0 &&
+      (clusterCountOverride ?? automaticClusterCount) !== null,
+    automaticClusterCount,
+    clusterCountOverride,
+  };
+}
+
+function samePresentation(
+  left: DatasetLayerPresentation,
+  right: DatasetLayerPresentation,
+): boolean {
+  return (
+    left.color === right.color &&
+    left.tooltipsEnabled === right.tooltipsEnabled &&
+    sameTooltipFields(left.tooltipFields, right.tooltipFields) &&
+    left.clusteringEnabled === right.clusteringEnabled &&
+    left.clusterMethod === right.clusterMethod &&
+    left.automaticClusterCount === right.automaticClusterCount &&
+    left.clusterCountOverride === right.clusterCountOverride &&
+    left.clusterVisualScale === right.clusterVisualScale
+  );
+}
+
+function withSyncedPresentation(
+  project: LayerProject,
+  catalogEntryId: string,
+  source: DatasetLayerPresentation,
+): LayerProject {
+  let changed = false;
+  const layers = project.layers.map((layer) => {
+    if (
+      !isDatasetLayer(layer) ||
+      layer.payload.source.catalogEntryId !== catalogEntryId
+    ) {
+      return layer;
+    }
+    const presentation = syncedPresentationForLayer(
+      source,
+      layer.payload.points.length,
+    );
+    if (samePresentation(layer.payload.presentation, presentation)) {
+      return layer;
+    }
+    changed = true;
+    return {
+      ...layer,
+      payload: {
+        ...layer.payload,
+        presentation,
+      },
+    };
+  });
+  return changed ? { ...project, layers } : project;
+}
+
 export function addDatasetLayer(
   model: DesignerModel,
   layerId: string,
@@ -273,27 +388,55 @@ export function addDatasetLayer(
         "Create or open a Data Designer project before adding a layer.",
     });
   }
+  const catalogEntryId = payload.source.catalogEntryId;
+  const existing = sameSourceLayers(
+    project,
+    catalogEntryId,
+  ).filter((layer) => layer.id !== layerId);
+  const syncEnabled = datasetSourceSyncEnabled(
+    project,
+    catalogEntryId,
+  );
+  const sourcePresentation =
+    existing[0]?.payload.presentation;
+  const nextPayload =
+    syncEnabled && sourcePresentation !== undefined
+      ? {
+          ...payload,
+          presentation: syncedPresentationForLayer(
+            sourcePresentation,
+            payload.points.length,
+          ),
+        }
+      : payload;
   const layer: DesignLayer = {
     id: layerId,
     name,
     kind: "dataset-catalog",
     visible: true,
     opacity: 1,
-    payload,
+    payload: nextPayload,
   };
-  const next = {
+  let next: LayerProject = {
     ...project,
     layers: [
       ...project.layers.filter((item) => item.id !== layerId),
       layer,
     ],
   };
+  if (syncEnabled && sourcePresentation !== undefined) {
+    next = withSyncedPresentation(
+      next,
+      catalogEntryId,
+      sourcePresentation,
+    );
+  }
   const validation = validateLayerProject(next);
   if (!validation.ok) {
     return result({ ...model, error: validation.error });
   }
   return result({
-    ...editDraft(model, next, null),
+    ...editDraft(model, validation.project, null),
     selectedLayerId: layerId,
   });
 }
@@ -352,14 +495,31 @@ export function setDatasetLayerColor(
     return result(model);
   }
   const normalized = color.toLowerCase();
-  return mapDatasetPresentation(
-    model,
-    layerId,
-    (presentation) =>
-      presentation.color === normalized
-        ? presentation
-        : { ...presentation, color: normalized },
-    "layer:" + layerId + ":color",
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (layer === null) return result(model);
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
+    return mapDatasetPresentation(
+      model,
+      layerId,
+      (presentation) =>
+        presentation.color === normalized
+          ? presentation
+          : { ...presentation, color: normalized },
+      "layer:" + layerId + ":color",
+    );
+  }
+  return result(
+    editDraft(
+      model,
+      withSyncedPresentation(project, catalogEntryId, {
+        ...layer.payload.presentation,
+        color: normalized,
+      }),
+      "dataset-source:" + catalogEntryId + ":color",
+    ),
   );
 }
 
@@ -368,18 +528,66 @@ export function setDatasetLayerTooltipsEnabled(
   layerId: string,
   enabled: boolean,
 ): DesignerResult {
-  return mapDatasetPresentation(
-    model,
-    layerId,
-    (presentation) => {
-      const nextEnabled =
-        enabled && !presentation.clusteringEnabled;
-      return presentation.tooltipsEnabled === nextEnabled
-        ? presentation
-        : { ...presentation, tooltipsEnabled: nextEnabled };
-    },
-    null,
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (layer === null) return result(model);
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
+    return mapDatasetPresentation(
+      model,
+      layerId,
+      (presentation) =>
+        presentation.tooltipsEnabled === enabled
+          ? presentation
+          : { ...presentation, tooltipsEnabled: enabled },
+      null,
+    );
+  }
+  return result(
+    editDraft(
+      model,
+      withSyncedPresentation(project, catalogEntryId, {
+        ...layer.payload.presentation,
+        tooltipsEnabled: enabled,
+      }),
+      null,
+    ),
   );
+}
+
+export function setDatasetLayerSyncEnabled(
+  model: DesignerModel,
+  layerId: string,
+  enabled: boolean,
+): DesignerResult {
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (layer === null) return result(model);
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  const currentEnabled = datasetSourceSyncEnabled(
+    project,
+    catalogEntryId,
+  );
+  let next = project;
+  if (currentEnabled !== enabled) {
+    next = {
+      ...project,
+      syncByCatalogEntryId: {
+        ...project.syncByCatalogEntryId,
+        [catalogEntryId]: enabled,
+      },
+    };
+  }
+  if (enabled) {
+    next = withSyncedPresentation(
+      next,
+      catalogEntryId,
+      layer.payload.presentation,
+    );
+  }
+  return result(editDraft(model, next, null));
 }
 
 export function setDatasetLayerTooltipField(
@@ -388,32 +596,53 @@ export function setDatasetLayerTooltipField(
   field: string,
   selected: boolean,
 ): DesignerResult {
-  return mapDatasetPresentation(
-    model,
-    layerId,
-    (presentation, payload) => {
-      if (!payload.fields.includes(field)) {
-        return presentation;
-      }
-      const fields = new Set(presentation.tooltipFields);
-      if (selected) {
-        fields.add(field);
-      } else {
-        fields.delete(field);
-      }
-      const tooltipFields = payload.fields.filter((item) =>
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (
+    layer === null ||
+    !layer.payload.fields.includes(field)
+  ) {
+    return result(model);
+  }
+  const presentation = layer.payload.presentation;
+  const fields = new Set(presentation.tooltipFields);
+  if (selected) {
+    fields.add(field);
+  } else {
+    fields.delete(field);
+  }
+  const tooltipFields = [
+    ...layer.payload.fields.filter((item) =>
+      fields.has(item),
+    ),
+    ...presentation.tooltipFields.filter(
+      (item) =>
+        !layer.payload.fields.includes(item) &&
         fields.has(item),
-      );
-      return tooltipFields.length ===
-        presentation.tooltipFields.length &&
-        tooltipFields.every(
-          (item, index) =>
-            item === presentation.tooltipFields[index],
-        )
-        ? presentation
-        : { ...presentation, tooltipFields };
-    },
-    null,
+    ),
+  ];
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
+    return mapDatasetPresentation(
+      model,
+      layerId,
+      (current) =>
+        sameTooltipFields(current.tooltipFields, tooltipFields)
+          ? current
+          : { ...current, tooltipFields },
+      null,
+    );
+  }
+  return result(
+    editDraft(
+      model,
+      withSyncedPresentation(project, catalogEntryId, {
+        ...presentation,
+        tooltipFields,
+      }),
+      null,
+    ),
   );
 }
 
@@ -423,37 +652,48 @@ export function setDatasetLayerClusteringEnabled(
   enabled: boolean,
 ): DesignerResult {
   const project = currentProject(model);
-  const layer = project?.layers.find(
-    (item) => item.id === layerId,
-  );
-  if (layer === undefined || !isDatasetLayer(layer)) {
-    return result(model);
-  }
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (layer === null) return result(model);
   if (enabled && layer.payload.points.length === 0) {
     return result({
       ...model,
       error: "Dataset layer has no points to cluster.",
     });
   }
-  return mapDatasetPresentation(
-    model,
-    layerId,
-    (presentation, payload) =>
-      enabled
-        ? {
-            ...presentation,
-            clusteringEnabled: true,
-            tooltipsEnabled: false,
-            automaticClusterCount: chooseClusterCount(
-              payload.points,
-              presentation.clusterMethod,
-            ),
-            clusterCountOverride: null,
-          }
-        : presentation.clusteringEnabled
-          ? { ...presentation, clusteringEnabled: false }
-          : presentation,
-    null,
+  const presentation = layer.payload.presentation;
+  const nextPresentation = enabled
+    ? {
+        ...presentation,
+        clusteringEnabled: true,
+        automaticClusterCount: chooseClusterCount(
+          layer.payload.points,
+          presentation.clusterMethod,
+        ),
+        clusterCountOverride: null,
+      }
+    : presentation.clusteringEnabled
+      ? { ...presentation, clusteringEnabled: false }
+      : presentation;
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
+    return mapDatasetPresentation(
+      model,
+      layerId,
+      () => nextPresentation,
+      null,
+    );
+  }
+  return result(
+    editDraft(
+      model,
+      withSyncedPresentation(
+        project,
+        catalogEntryId,
+        nextPresentation,
+      ),
+      null,
+    ),
   );
 }
 
@@ -462,26 +702,44 @@ export function setDatasetLayerClusterMethod(
   layerId: string,
   method: ClusterMethod,
 ): DesignerResult {
-  return mapDatasetPresentation(
-    model,
-    layerId,
-    (presentation, payload) => {
-      if (presentation.clusterMethod === method) {
-        return presentation;
-      }
-      return presentation.clusteringEnabled
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (layer === null) return result(model);
+  const presentation = layer.payload.presentation;
+  const nextPresentation =
+    presentation.clusterMethod === method
+      ? presentation
+      : presentation.clusteringEnabled
         ? {
             ...presentation,
             clusterMethod: method,
             automaticClusterCount: chooseClusterCount(
-              payload.points,
+              layer.payload.points,
               method,
             ),
             clusterCountOverride: null,
           }
         : { ...presentation, clusterMethod: method };
-    },
-    null,
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
+    return mapDatasetPresentation(
+      model,
+      layerId,
+      () => nextPresentation,
+      null,
+    );
+  }
+  return result(
+    editDraft(
+      model,
+      withSyncedPresentation(
+        project,
+        catalogEntryId,
+        nextPresentation,
+      ),
+      null,
+    ),
   );
 }
 
@@ -490,29 +748,52 @@ export function adjustDatasetLayerClusterCount(
   layerId: string,
   delta: -1 | 1,
 ): DesignerResult {
-  return mapDatasetPresentation(
-    model,
-    layerId,
-    (presentation, payload) => {
-      if (!presentation.clusteringEnabled) {
-        return presentation;
-      }
-      const current = effectiveClusterCount(presentation);
-      if (current === null) return presentation;
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (layer === null) return result(model);
+  const presentation = layer.payload.presentation;
+  let nextPresentation = presentation;
+  if (
+    presentation.clusteringEnabled &&
+    layer.payload.points.length > 0
+  ) {
+    const current = effectiveClusterCount(presentation);
+    if (current !== null) {
       const next = Math.min(
-        payload.points.length,
+        layer.payload.points.length,
         Math.max(1, current + delta),
       );
-      if (next === current) return presentation;
-      return {
-        ...presentation,
-        clusterCountOverride:
-          next === presentation.automaticClusterCount
-            ? null
-            : next,
-      };
-    },
-    null,
+      if (next !== current) {
+        nextPresentation = {
+          ...presentation,
+          clusterCountOverride:
+            next === presentation.automaticClusterCount
+              ? null
+              : next,
+        };
+      }
+    }
+  }
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
+    return mapDatasetPresentation(
+      model,
+      layerId,
+      () => nextPresentation,
+      null,
+    );
+  }
+  return result(
+    editDraft(
+      model,
+      withSyncedPresentation(
+        project,
+        catalogEntryId,
+        nextPresentation,
+      ),
+      null,
+    ),
   );
 }
 
@@ -523,18 +804,64 @@ export function setDatasetLayerClusterVisualScale(
 ): DesignerResult {
   if (!Number.isFinite(scale)) return result(model);
   const clamped = Math.min(5, Math.max(0.1, scale));
-  return mapDatasetPresentation(
-    model,
-    layerId,
-    (presentation) =>
-      presentation.clusterVisualScale === clamped
-        ? presentation
-        : {
-            ...presentation,
-            clusterVisualScale: clamped,
-          },
-    "layer:" + layerId + ":cluster-visual-scale",
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const layer = datasetLayerById(project, layerId);
+  if (layer === null) return result(model);
+  const catalogEntryId = layer.payload.source.catalogEntryId;
+  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
+    return mapDatasetPresentation(
+      model,
+      layerId,
+      (presentation) =>
+        presentation.clusterVisualScale === clamped
+          ? presentation
+          : {
+              ...presentation,
+              clusterVisualScale: clamped,
+            },
+      "layer:" + layerId + ":cluster-visual-scale",
+    );
+  }
+  return result(
+    editDraft(
+      model,
+      withSyncedPresentation(project, catalogEntryId, {
+        ...layer.payload.presentation,
+        clusterVisualScale: clamped,
+      }),
+      "dataset-source:" +
+        catalogEntryId +
+        ":cluster-visual-scale",
+    ),
   );
+}
+
+function withoutDatasetSourceSync(
+  project: LayerProject,
+  catalogEntryId: string,
+): LayerProject {
+  if (
+    project.syncByCatalogEntryId?.[catalogEntryId] === undefined
+  ) {
+    return project;
+  }
+  const syncByCatalogEntryId = Object.fromEntries(
+    Object.entries(project.syncByCatalogEntryId).filter(
+      ([id]) => id !== catalogEntryId,
+    ),
+  );
+  const projectInput = Object.fromEntries(
+    Object.entries(project).filter(
+      ([key]) => key !== "syncByCatalogEntryId",
+    ),
+  ) as LayerProject;
+  return {
+    ...projectInput,
+    ...(Object.keys(syncByCatalogEntryId).length === 0
+      ? {}
+      : { syncByCatalogEntryId }),
+  };
 }
 
 export function deleteLayer(
@@ -543,12 +870,29 @@ export function deleteLayer(
 ): DesignerResult {
   const project = currentProject(model);
   if (project === null) return result(model);
-  const next = {
+  const deleted = datasetLayerById(project, layerId);
+  let next: LayerProject = {
     ...project,
     layers: project.layers.filter(
       (layer) => layer.id !== layerId,
     ),
   };
+  if (deleted !== null) {
+    const catalogEntryId =
+      deleted.payload.source.catalogEntryId;
+    const remains = next.layers.some(
+      (layer) =>
+        isDatasetLayer(layer) &&
+        layer.payload.source.catalogEntryId ===
+          catalogEntryId,
+    );
+    if (!remains) {
+      next = withoutDatasetSourceSync(
+        next,
+        catalogEntryId,
+      );
+    }
+  }
   const edited = editDraft(model, next, null);
   if (model.selectedLayerId !== layerId) {
     return result(edited);

@@ -7,8 +7,32 @@ describe("shell view", () => {
   it("renders Hyperspace sidebar navigation", () => {
     expect(html).toContain(`id="sidebar"`);
     expect(html).toContain(`aria-label="Primary"`);
-    expect(html).toContain(">Globe<");
-    expect(html).toContain(">Layers<");
+    const nav = [">Globe<", ">Data<", ">Design<", ">Projects<"];
+    const positions = nav.map((label) => html.indexOf(label));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect(positions).toEqual(
+      [...positions].sort((a, b) => a - b),
+    );
+    expect(html).not.toContain(">Layers<");
+    expect(html).toContain("<h2>Projects</h2>");
+    expect(html).toContain(
+      "<p>Project catalog under construction.</p>",
+    );
+    const sections = [
+      `id="globe"`,
+      `id="data"`,
+      `id="design"`,
+      `id="projects"`,
+    ];
+    const sectionPositions = sections.map((id) =>
+      html.indexOf(id),
+    );
+    expect(
+      sectionPositions.every((position) => position >= 0),
+    ).toBe(true);
+    expect(sectionPositions).toEqual(
+      [...sectionPositions].sort((a, b) => a - b),
+    );
   });
   it("renders wrapper globe landmark", () => {
     expect(html).toContain(`id="wrapper"`);

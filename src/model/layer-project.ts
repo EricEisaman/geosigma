@@ -66,7 +66,17 @@ export type LayerProject = {
   readonly updatedAt: string;
   readonly baseMap: BaseMap;
   readonly layers: readonly DesignLayer[];
+  readonly syncByCatalogEntryId?: Readonly<
+    Record<string, boolean>
+  >;
 };
+
+export function datasetSourceSyncEnabled(
+  project: LayerProject,
+  catalogEntryId: string,
+): boolean {
+  return project.syncByCatalogEntryId?.[catalogEntryId] ?? true;
+}
 
 export type CatalogueMetadata = {
   readonly id: string;
@@ -180,16 +190,11 @@ export function effectiveClusterCount(
 
 export function presentationForRestoredDatasetLayer(
   presentation: DatasetLayerPresentation,
-  fields: readonly string[],
+  _fields: readonly string[],
   pointCount: number,
 ): DatasetLayerPresentation {
-  const fieldSet = new Set(fields);
   const tooltipFields = [
-    ...new Set(
-      presentation.tooltipFields.filter((field) =>
-        fieldSet.has(field),
-      ),
-    ),
+    ...new Set(presentation.tooltipFields),
   ];
   const maxClusterCount = Math.max(1, pointCount);
   const clampClusterCount = (
@@ -211,9 +216,6 @@ export function presentationForRestoredDatasetLayer(
   return {
     ...presentation,
     tooltipFields,
-    tooltipsEnabled: clusteringEnabled
-      ? false
-      : presentation.tooltipsEnabled,
     clusteringEnabled,
     automaticClusterCount,
     clusterCountOverride,
@@ -350,10 +352,7 @@ function validDatasetPayload(payload: unknown): boolean {
     !/^#[0-9a-fA-F]{6}$/.test(presentation.color) ||
     typeof presentation.tooltipsEnabled !== "boolean" ||
     !Array.isArray(presentation.tooltipFields) ||
-    !presentation.tooltipFields.every(
-      (field) =>
-        isNonEmptyString(field) && fields.has(field),
-    ) ||
+    !presentation.tooltipFields.every(isNonEmptyString) ||
     new Set(presentation.tooltipFields).size !==
       presentation.tooltipFields.length ||
     typeof presentation.clusteringEnabled !== "boolean" ||
@@ -380,7 +379,6 @@ function validDatasetPayload(payload: unknown): boolean {
     if (payload.points.length === 0 || count === null) {
       return false;
     }
-    if (presentation.tooltipsEnabled) return false;
   }
   return true;
 }
@@ -487,12 +485,54 @@ export function validateLayerProject(
       };
     }
   }
+  const syncInput = input.syncByCatalogEntryId;
+  if (
+    syncInput !== undefined &&
+    (!isRecord(syncInput) ||
+      Object.entries(syncInput).some(
+        ([catalogEntryId, enabled]) =>
+          !isNonEmptyString(catalogEntryId) ||
+          typeof enabled !== "boolean",
+      ))
+  ) {
+    return {
+      ok: false,
+      error: "Project dataset source sync settings are invalid.",
+    };
+  }
+  const catalogEntryIds = new Set(
+    (layers as DesignLayer[])
+      .filter(isDatasetLayer)
+      .map((layer) => layer.payload.source.catalogEntryId),
+  );
+  const syncEntries: readonly (readonly [string, boolean])[] =
+    syncInput === undefined
+      ? []
+      : (
+          Object.entries(syncInput) as [string, boolean][]
+        ).filter(([catalogEntryId]) =>
+          catalogEntryIds.has(catalogEntryId),
+        );
+  const syncByCatalogEntryId:
+    | Readonly<Record<string, boolean>>
+    | undefined =
+    syncEntries.length === 0
+      ? undefined
+      : Object.fromEntries(syncEntries);
+  const projectInput = Object.fromEntries(
+    Object.entries(input).filter(
+      ([key]) => key !== "syncByCatalogEntryId",
+    ),
+  ) as LayerProject;
   return {
     ok: true,
     project: {
-      ...(input as LayerProject),
+      ...projectInput,
       baseMap: baseMap as BaseMap,
       layers: layers as DesignLayer[],
+      ...(syncByCatalogEntryId === undefined
+        ? {}
+        : { syncByCatalogEntryId }),
     },
     warnings,
   };
@@ -571,6 +611,12 @@ export function shareParamsForProject(
   const layers = project.layers.filter(
     (layer) => layer.kind !== "labels",
   );
+  if (project.syncByCatalogEntryId !== undefined) {
+    params.set(
+      "syncByCatalogEntryId",
+      JSON.stringify(project.syncByCatalogEntryId),
+    );
+  }
   params.set("layerCount", String(layers.length));
   params.set(
     "layers",
@@ -667,6 +713,15 @@ export function sharedProjectRestoreFromParams(
     };
   });
   const style = params.get("baseMapStyle");
+  const syncText = params.get("syncByCatalogEntryId");
+  let syncByCatalogEntryId: unknown;
+  if (syncText !== null) {
+    try {
+      syncByCatalogEntryId = JSON.parse(syncText);
+    } catch {
+      return null;
+    }
+  }
   const candidate = {
     schemaVersion: layerProjectSchemaVersion,
     id: params.get("projectId") ?? "",
@@ -678,6 +733,7 @@ export function sharedProjectRestoreFromParams(
       ...(style === null ? {} : { style }),
     },
     layers,
+    ...(syncText === null ? {} : { syncByCatalogEntryId }),
   };
   const validation = validateLayerProject(candidate);
   return validation.ok

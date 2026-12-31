@@ -120,6 +120,7 @@ describe("designer view", () => {
             totalRowCount: 100,
             pointCount: 12,
             fields: ["name", "capacity_mw"],
+            syncEnabled: true,
             color: "#00d4ff",
             tooltipsEnabled: false,
             tooltipFields: ["name"],
@@ -137,11 +138,26 @@ describe("designer view", () => {
     expect(html).not.toContain("Data Layer Designer");
     expect(html).toContain("Add layer from Dataset Catalog");
     expect(html).toContain("<h3>Presentation</h3>");
+    expect(html).toContain('data-field="dataset-sync"');
+    expect(html).toMatch(/data-field="dataset-sync"[^>]*checked/);
+    expect(html).toContain("/> Sync</label>");
+    expect(html.indexOf("dataset-sync")).toBeLessThan(
+      html.indexOf("Data point color"),
+    );
     expect(html).not.toContain("<h3>Inspector</h3>");
     expect(html).toContain('data-action="share-project"');
     expect(html).toContain("Copy failed. Copy the URL manually.");
     expect(html).toContain('type="color"');
     expect(html).toContain("Enable Tooltips");
+    expect(html).toContain(
+      "Selected numeric fields show means.",
+    );
+    expect(html).not.toMatch(
+      /data-action="toggle-tooltips"[^>]*disabled/,
+    );
+    expect(html).not.toMatch(
+      /data-field-name="capacity_mw"[^>]*disabled/,
+    );
     expect(html).toContain("Tooltip fields");
     expect(html).toContain("capacity_mw");
     expect(html).toContain("Disable K-Means Clustering");
