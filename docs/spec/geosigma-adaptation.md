@@ -119,7 +119,13 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Manifest validation before catalog admission rejects unknown axis values, missing license or attribution, duplicate schema fields, and declared geometry or time fields absent from schema. No inferred license. No silent schema repair.
 - Alpha pin-able license families are CC0, PDDL, public domain with explicit source statement, CC-BY, CC-BY-SA, ODbL, MIT, and Apache-2.0, with exact SPDX identifier recorded where one exists. NonCommercial, NoDerivatives, custom, and unknown licenses are not pin-able in alpha.
 - Attribution is generated from title, creators or provider, version DOI or homepage, and license. It appears in Data preview, Designer layer inspector, and export provenance. Share-alike entries carry an explicit share-alike flag.
-- Preview shows metadata, schema, license and attribution, file size or query count, extent, first 100 rows, and a deterministic stride sample of at most 10,000 points. Preview creates no Snapshot and no Designer input.
+- Preview shows metadata, schema, license and attribution, file size or query count, extent, a page of 100 rows, and a deterministic stride sample of at most 10,000 points. Preview creates no Snapshot and no Designer input.
+- Preview exploration follows Datasette table-first design: raw rows stay in a straightforward grid with column name, type, and unit visible; metadata, license, attribution, total row count, filtered row count, extent, and query state stay above the table; globe points are a linked view, never a replacement for the table.
+- Suggested facets and facet-by-column controls sit above the table for categorical fields. Each facet lists values with counts. Selecting a facet value applies an explicit filter and recomputes table rows, other facet counts, extent, and sampled points from the same exploration state.
+- Filters are visible editable controls above facets and table, each naming column, operator, and value with a remove control. No hidden filter state. Alpha operators are exact, contains, greater than, greater than or equal, less than, less than or equal, is null, and is not null where the source adapter supports them.
+- Column sorting and cursor pagination are explicit exploration state. Preview page size is 100 rows. Exploration state is shareable in the URL with Catalog Entry, filters, facet fields, sort, and page cursor; opening a shared link restores preview exploration and never pins by itself.
+- Current exploration query export links for CSV and JSON appear above and below the table where the source supports them, labeled as source query export and distinct from Pin.
+- Pin scope is explicit. Pin full Dataset ignores exploration filters. Pin filtered Dataset appears only when filters are active, fetches all filtered rows without page or sort state, and records the filter query in Snapshot provenance. Facets, sort, and page cursor never change Snapshot content silently.
 - Pin caps are 20 MB fetched payload and 100,000 Snapshot rows. Exceeding a cap is explicit unsupported with a refine path. No truncated pin.
 - Snapshot records schema, rows, geometry, provenance, fetch time, extent, and feature count. Source checksum is recorded separately where the source provides one.
 - Snapshot `contentHash` is SHA-256 hex over canonical JSON of schema, rows in source order, and geometry, with sorted object keys and excluding local ids and timestamps.
@@ -186,23 +192,20 @@ Language Datasets carry native name and transliteration fields without lossy con
 ## 9. Layer Designer
 
 <!-- designer-project -->
-- Generalized design layer schema is defined in the first slice. Label editing is the first layer UI.
+- Generalized design layer schema is defined in the first slice. Dataset catalog layers are the first layer UI. Basemap labels are built into the OSM style and always shown; there is no separate label layer or label rules.
 - A layer project is metadata, project `baseMap`, and ordered design layers.
 - Activating a new or locally stored layer project is a Controller transaction that places its data into the Model.
 - Model holds active project in full, plus draft branch and lightweight catalogue metadata. Inactive payloads stay out of Model until activation.
 - Startup loads catalogue metadata only. Activation loads one project payload.
 - Activation while a draft exists blocks and prompts for save or discard. Silent draft loss is prohibited.
-- New project starts with one empty label layer selected. Schema allows zero design layers.
+- New project starts with zero design layers and no selection.
 - Deleting the selected layer, including the last layer, is allowed. Selection becomes null and preview exits.
 - Layer envelope fields are `id`, `name`, `kind`, `visible`, `opacity`, and `payload`. Array position is stack order.
 - `visible` and `opacity` are saved design intent. Selection, preview mode, draft, history, and camera are runtime Model only.
-- Label layer payload contains `rules` only. Envelope owns identity and presentation.
-- Label rule resolution stays in Model. Show wins over hide across layers.
-- Rust label workers receive resolved visible labels for placement and collision only. Workers cannot change visibility.
+- Legacy label layers are dropped during validation, import, and share restore. `*-nolabels` basemap styles normalize to the labeled style.
 - Preview mode is Model state set only by Controller intent.
 - Preview mirrors the current design layer by itself: basemap plus current layer only, other design layers excluded.
 - Preview edits flow as View intent, Controller command, Model draft update, Controller resolved preview render model, embedded globe viewer mirror.
-- Clicking a label in preview emits label pick intent with `labelId` only. Controller creates or toggles the individual show or hide rule in the draft.
 - Draft editing uses structural sharing. Active project stays untouched until save.
 - Save persists draft first, then swaps active reference atomically and clears draft. Persistence failure leaves active untouched, draft intact, and error in Model.
 - Discard drops the draft reference.
@@ -257,6 +260,33 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Candidate satellite sources include Copernicus Sentinel, Landsat, and NASA Earthdata collections discovered through STAC catalogs.
 - Measurement display shows resolution and uncertainty context. False precision is prohibited.
 
+Data Layer Designer edits:
+
+1) The "Add layer from Dataset Catalog" button creates a new layer based upon the currently represented and filtered data in the Dataset Catalog Explorer.
+
+2)  a) Change the "Inspector" panel of the Data Layer Designer to "Presentation".
+
+ b) In the "Presentation" panel of the Data Layer Designer, provide a top-tier color picker for the user to be able to set the color of the data points for the selected layer.
+
+c) Add click tooltip functionality. Clicking a data point
+disk toggles a rectangular information box with its bottom
+center just above that point. Clicking the same point hides
+the box, clicking another point moves it, and clicking empty
+space hides it. No hover hit testing runs for tooltips. The
+"Presentation" panel has an "Enable Tooltips" button below
+which is a region in the "Presentation" panel that allows
+the user to decide which row data to include in the box.
+
+d) In the "Presentation" panel of the Data Layer Designer, add a button to "Enable K-Means Clustering" Use the Elbow Method (plotting within-cluster sum of squares) or Silhouette Score to pick the best value. Making the size of each cluster data disk proportional to the data points it replaces. When clustering is enabled, tooltips go off, at least for now until we can come up with a reasonable tooltip associated with a cluster disk.  Add a "K-Means Clustering Visual Scale" where the scaling for the clusters can be set across all clusters in a  layer.  Clustering hides all data points and buckets the data points in visual clusters sized according to the number of data points they represent.
+
+One ammendment before you perform these edits, is to allow the users to manually override the number of clusters after the automatic number was calculated with a  + and - button interface if they wish.
+
+3) Rename "Data Layer Designer" to "Data Designer"
+
+4) Update the schema for saving the "Data Designer" projects and their layers.
+
+5) All schema metadata for a particular Data Designer project also gets shown as url parameters in the location url. Add the universal share icon, the one used on most websites which will copy the url with all the data designer project parameters to the user's clipboard for sharing.
+
 ## 11. Persistence, Export, and Report
 
 - Designer Layer Projects persist in IndexedDB. Snapshots, graphs, and annotations persist as schema versioned local artifacts. Runtime view state is Model only and is not saved project data.
@@ -268,6 +298,12 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Catalogue metadata records are separate from project payload records and write in the same IndexedDB transaction.
 - Catalogue metadata includes id, name, updated time, schema version, and optional `sourceProjectId`.
 - `sourceProjectId` is catalogue metadata only and never enters the project file.
+- Local data clearance is clean, visible, and separated into four levels in a Storage panel in Data, mirrored in the Designer storage area and never buried in a menu.
+- Clear preview cache removes temporary preview rows, search results, and sampled points. It keeps Snapshots, Layer Projects, and Catalogue Metadata.
+- Clear fetched data removes all pinned Snapshots and Dataset artifacts. It keeps Layer Projects and Catalogue Metadata.
+- Clear Designer projects removes Layer Projects, drafts, and Catalogue Metadata. It keeps fetched Snapshots.
+- Clear all local data removes preview cache, Snapshots, Layer Projects, drafts, and Catalogue Metadata. It does not clear the app shell or bundled Natural Earth basemap.
+- Each clearance button shows count and size where known, is disabled when empty, and confirmation names exactly what is removed and what is kept. Clear fetched data confirmation lists affected Layer Projects before removal. Referencing graph layers then show explicit missing Snapshot error, never silent refetch.
 - Project export and import are first slice requirements. Export is the durable copy the user controls.
 - Project file is a single JSON document with top level `schemaVersion`, metadata `id`, `name`, `createdAt`, `updatedAt`, project `baseMap`, ordered design layers, and embedded `snapshots` plus `catalogEntries` provenance when graph layers reference Snapshots.
 - Project export embeds referenced Snapshots and Catalog Entry provenance by default. Import restores Snapshots as local copies, preserves content hash and source identity, and remaps graph references.
@@ -326,17 +362,17 @@ Language Datasets carry native name and transliteration fields without lossy con
 - Security checks cover token handling, proxy origin allowlist, and candidate issue payload limits.
 - No gate passes on fake data, silent fallback, or unverified badge state.
 <!-- designer-quality-gates -->
-- Designer gates cover structural sharing reference equality, save failure atomicity, activation blocked by draft, import copy identity, newer schema rejection, unknown layer kind preservation, unknown OSM style preservation, preview isolation, stable label identity uniqueness, and event-only coalescing.
+- Designer gates cover structural sharing reference equality, save failure atomicity, activation blocked by draft, import copy identity, newer schema rejection, unknown layer kind preservation, unknown OSM style preservation, preview isolation, and event-only coalescing.
 - Architecture gate proves View does not import Model or Controller storage adapters.
 
 ## 15. Tracer Ticket Order
 
 GitHub issues are the canonical tracer order. Each item number matches its issue number.
-Designer project baseline is implemented before Tracer 3: Layer Project schema, IndexedDB catalogue, activation, draft structural sharing, preview isolated label layer, undo and redo, export and import.
+Designer project baseline is implemented before Tracer 3: Layer Project schema, IndexedDB catalogue, activation, draft structural sharing, preview isolated design layer, undo and redo, export and import.
 
 1. Foundation and gates (#1): devcontainer, pnpm, Vite, TypeScript, MVC skeleton, Vitest, and lint.
 2. Shell and globe parity (#2): Hyperspace shell, Babylon globe, WebGPU and WebGL2 paths, basemap fallback, fullscreen.
-3. Datasette tracer (#3): Catalog Entry manifest and validator, global power plants Dataset, preview, Snapshot pin, and data worker parse and hash.
+3. Datasette tracer (#3): Catalog Entry manifest and validator, global power plants Dataset, Datasette-style preview exploration with facets, filters, sort, pagination, shareable URL state, and source query export, Snapshot pin, and data worker parse and hash.
 4. Data Integrator catalog (#4): catalog taxonomy, static GeoJSON entry, Zenodo curated entries and constrained live search, schema, license allowlist, attribution, provenance, and manual update check.
 5. Graph Designer mode (#5): pinned Snapshot load node, load style output template, filter, derive, style, output, inspector, point rendering, and k-means example as a Design Layer mode.
 6. Linked views and measurement (#6): table, chart, selection sync, annotation, geodesic measurement.
@@ -358,8 +394,6 @@ Designer project baseline is implemented before Tracer 3: Layer Project schema, 
 - First satellite collection, coverage adapter, and zonal statistics method.
 - Exchange proxy hosting target and origin allowlist values.
 <!-- designer-open-questions -->
-- Preview label picking algorithm, with intent contract fixed as `labelId` only.
-- Preview OSM label treatment: label free style variant availability when previewing a label layer, without changing saved `baseMap`.
 
 ## 17. Non-Goals
 

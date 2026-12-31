@@ -17,5 +17,9 @@ describe("composition root", () => {
   it("wires the fullscreen control", () => {
     expect(mainSource).toContain("fullscreen");
     expect(mainSource).toContain("click");
+    expect(mainSource).toContain(
+      "toggle-data-fullscreen",
+    );
+    expect(mainSource).toContain("data-root");
   });
 });

@@ -1,6 +1,5 @@
 export type LayerKind =
   | "basemap"
-  | "labels"
   | "data"
   | "custom";
 

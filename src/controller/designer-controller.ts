@@ -1,13 +1,16 @@
-import type {
-  LabelLayerPayload,
-  LabelRule,
-} from "../model/label-design";
+import { chooseClusterCount } from "../model/kmeans";
 import {
   catalogueMetadataFor,
+  effectiveClusterCount,
+  isDatasetLayer,
   isSupportedLayer,
+  layerProjectSchemaVersion,
   validateLayerProject,
   type BaseMap,
   type CatalogueMetadata,
+  type ClusterMethod,
+  type DatasetLayerPayload,
+  type DatasetLayerPresentation,
   type DesignLayer,
   type DesignerModel,
   type LayerProject,
@@ -77,7 +80,6 @@ export function createProject(
   input: {
     readonly id: string;
     readonly name: string;
-    readonly layerId: string;
     readonly now: string;
   },
 ): DesignerResult {
@@ -85,22 +87,13 @@ export function createProject(
     return result({ ...model, prompt: "save-or-discard" });
   }
   const project: LayerProject = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: input.id,
     name: input.name,
     createdAt: input.now,
     updatedAt: input.now,
     baseMap: { kind: "osm", style: "voyager" },
-    layers: [
-      {
-        id: input.layerId,
-        name: "Label layer",
-        kind: "labels",
-        visible: true,
-        opacity: 1,
-        payload: { rules: [] },
-      },
-    ],
+    layers: [],
   };
   const catalogue = catalogueMetadataFor(project);
   return result(
@@ -110,7 +103,7 @@ export function createProject(
       activeProject: project,
       draftProject: null,
       pendingSaveProject: null,
-      selectedLayerId: input.layerId,
+      selectedLayerId: null,
       previewMode: false,
       historyPast: [],
       historyFuture: [],
@@ -266,20 +259,27 @@ export function setLayerOpacity(
   );
 }
 
-export function addLabelLayer(
+export function addDatasetLayer(
   model: DesignerModel,
   layerId: string,
   name: string,
+  payload: DatasetLayerPayload,
 ): DesignerResult {
   const project = currentProject(model);
-  if (project === null) return result(model);
+  if (project === null) {
+    return result({
+      ...model,
+      error:
+        "Create or open a Data Designer project before adding a layer.",
+    });
+  }
   const layer: DesignLayer = {
     id: layerId,
     name,
-    kind: "labels",
+    kind: "dataset-catalog",
     visible: true,
     opacity: 1,
-    payload: { rules: [] },
+    payload,
   };
   const next = {
     ...project,
@@ -288,10 +288,253 @@ export function addLabelLayer(
       layer,
     ],
   };
+  const validation = validateLayerProject(next);
+  if (!validation.ok) {
+    return result({ ...model, error: validation.error });
+  }
   return result({
     ...editDraft(model, next, null),
     selectedLayerId: layerId,
   });
+}
+
+function mapDatasetLayer(
+  model: DesignerModel,
+  layerId: string,
+  update: (
+    payload: DatasetLayerPayload,
+  ) => DatasetLayerPayload,
+  coalesceKey: string | null,
+): DesignerResult {
+  const project = currentProject(model);
+  if (project === null) return result(model);
+  const next = mapLayer(project, layerId, (layer) => {
+    if (!isDatasetLayer(layer)) return layer;
+    const payload = update(layer.payload);
+    return payload === layer.payload
+      ? layer
+      : { ...layer, payload };
+  });
+  return result(editDraft(model, next, coalesceKey));
+}
+
+function mapDatasetPresentation(
+  model: DesignerModel,
+  layerId: string,
+  update: (
+    presentation: DatasetLayerPresentation,
+    payload: DatasetLayerPayload,
+  ) => DatasetLayerPresentation,
+  coalesceKey: string | null,
+): DesignerResult {
+  return mapDatasetLayer(
+    model,
+    layerId,
+    (payload) => {
+      const presentation = update(
+        payload.presentation,
+        payload,
+      );
+      return presentation === payload.presentation
+        ? payload
+        : { ...payload, presentation };
+    },
+    coalesceKey,
+  );
+}
+
+export function setDatasetLayerColor(
+  model: DesignerModel,
+  layerId: string,
+  color: string,
+): DesignerResult {
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) {
+    return result(model);
+  }
+  const normalized = color.toLowerCase();
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation) =>
+      presentation.color === normalized
+        ? presentation
+        : { ...presentation, color: normalized },
+    "layer:" + layerId + ":color",
+  );
+}
+
+export function setDatasetLayerTooltipsEnabled(
+  model: DesignerModel,
+  layerId: string,
+  enabled: boolean,
+): DesignerResult {
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation) => {
+      const nextEnabled =
+        enabled && !presentation.clusteringEnabled;
+      return presentation.tooltipsEnabled === nextEnabled
+        ? presentation
+        : { ...presentation, tooltipsEnabled: nextEnabled };
+    },
+    null,
+  );
+}
+
+export function setDatasetLayerTooltipField(
+  model: DesignerModel,
+  layerId: string,
+  field: string,
+  selected: boolean,
+): DesignerResult {
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation, payload) => {
+      if (!payload.fields.includes(field)) {
+        return presentation;
+      }
+      const fields = new Set(presentation.tooltipFields);
+      if (selected) {
+        fields.add(field);
+      } else {
+        fields.delete(field);
+      }
+      const tooltipFields = payload.fields.filter((item) =>
+        fields.has(item),
+      );
+      return tooltipFields.length ===
+        presentation.tooltipFields.length &&
+        tooltipFields.every(
+          (item, index) =>
+            item === presentation.tooltipFields[index],
+        )
+        ? presentation
+        : { ...presentation, tooltipFields };
+    },
+    null,
+  );
+}
+
+export function setDatasetLayerClusteringEnabled(
+  model: DesignerModel,
+  layerId: string,
+  enabled: boolean,
+): DesignerResult {
+  const project = currentProject(model);
+  const layer = project?.layers.find(
+    (item) => item.id === layerId,
+  );
+  if (layer === undefined || !isDatasetLayer(layer)) {
+    return result(model);
+  }
+  if (enabled && layer.payload.points.length === 0) {
+    return result({
+      ...model,
+      error: "Dataset layer has no points to cluster.",
+    });
+  }
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation, payload) =>
+      enabled
+        ? {
+            ...presentation,
+            clusteringEnabled: true,
+            tooltipsEnabled: false,
+            automaticClusterCount: chooseClusterCount(
+              payload.points,
+              presentation.clusterMethod,
+            ),
+            clusterCountOverride: null,
+          }
+        : presentation.clusteringEnabled
+          ? { ...presentation, clusteringEnabled: false }
+          : presentation,
+    null,
+  );
+}
+
+export function setDatasetLayerClusterMethod(
+  model: DesignerModel,
+  layerId: string,
+  method: ClusterMethod,
+): DesignerResult {
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation, payload) => {
+      if (presentation.clusterMethod === method) {
+        return presentation;
+      }
+      return presentation.clusteringEnabled
+        ? {
+            ...presentation,
+            clusterMethod: method,
+            automaticClusterCount: chooseClusterCount(
+              payload.points,
+              method,
+            ),
+            clusterCountOverride: null,
+          }
+        : { ...presentation, clusterMethod: method };
+    },
+    null,
+  );
+}
+
+export function adjustDatasetLayerClusterCount(
+  model: DesignerModel,
+  layerId: string,
+  delta: -1 | 1,
+): DesignerResult {
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation, payload) => {
+      if (!presentation.clusteringEnabled) {
+        return presentation;
+      }
+      const current = effectiveClusterCount(presentation);
+      if (current === null) return presentation;
+      const next = Math.min(
+        payload.points.length,
+        Math.max(1, current + delta),
+      );
+      if (next === current) return presentation;
+      return {
+        ...presentation,
+        clusterCountOverride:
+          next === presentation.automaticClusterCount
+            ? null
+            : next,
+      };
+    },
+    null,
+  );
+}
+
+export function setDatasetLayerClusterVisualScale(
+  model: DesignerModel,
+  layerId: string,
+  scale: number,
+): DesignerResult {
+  if (!Number.isFinite(scale)) return result(model);
+  const clamped = Math.min(5, Math.max(0.1, scale));
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation) =>
+      presentation.clusterVisualScale === clamped
+        ? presentation
+        : {
+            ...presentation,
+            clusterVisualScale: clamped,
+          },
+    "layer:" + layerId + ":cluster-visual-scale",
+  );
 }
 
 export function deleteLayer(
@@ -357,85 +600,6 @@ export function setBaseMap(
   return result(
     editDraft(model, { ...project, baseMap }, null),
   );
-}
-
-function labelPayload(layer: DesignLayer): LabelLayerPayload {
-  return layer.payload as LabelLayerPayload;
-}
-
-export function addLabelRule(
-  model: DesignerModel,
-  layerId: string,
-  rule: LabelRule,
-): DesignerResult {
-  const project = currentProject(model);
-  if (project === null) return result(model);
-  const next = mapLayer(project, layerId, (layer) => {
-    if (layer.kind !== "labels") return layer;
-    const payload = labelPayload(layer);
-    return {
-      ...layer,
-      payload: {
-        rules: [
-          ...payload.rules.filter(
-            (item) => item.id !== rule.id,
-          ),
-          rule,
-        ],
-      },
-    };
-  });
-  return result(editDraft(model, next, null));
-}
-
-export function removeLabelRule(
-  model: DesignerModel,
-  layerId: string,
-  ruleId: string,
-): DesignerResult {
-  const project = currentProject(model);
-  if (project === null) return result(model);
-  const next = mapLayer(project, layerId, (layer) => {
-    if (layer.kind !== "labels") return layer;
-    const payload = labelPayload(layer);
-    return {
-      ...layer,
-      payload: {
-        rules: payload.rules.filter(
-          (item) => item.id !== ruleId,
-        ),
-      },
-    };
-  });
-  return result(editDraft(model, next, null));
-}
-
-export function toggleLabelRule(
-  model: DesignerModel,
-  layerId: string,
-  labelId: string,
-  ruleId: string,
-): DesignerResult {
-  const project = currentProject(model);
-  const layer = project?.layers.find(
-    (item) => item.id === layerId,
-  );
-  if (project === null || layer?.kind !== "labels") {
-    return result(model);
-  }
-  const existing = labelPayload(layer).rules.find(
-    (rule) =>
-      rule.selector.kind === "label" &&
-      rule.selector.id === labelId,
-  );
-  if (existing !== undefined) {
-    return removeLabelRule(model, layerId, existing.id);
-  }
-  return addLabelRule(model, layerId, {
-    id: ruleId,
-    action: "hide",
-    selector: { kind: "label", id: labelId },
-  });
 }
 
 export function undo(model: DesignerModel): DesignerResult {
@@ -643,9 +807,12 @@ export function catalogueLoaded(
   model: DesignerModel,
   catalogue: readonly CatalogueMetadata[],
 ): DesignerResult {
-  const sorted = [...catalogue].sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
+  const sorted = catalogue
+    .filter(
+      (item) =>
+        item.schemaVersion === layerProjectSchemaVersion,
+    )
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const mostRecent = sorted[0];
   const effects =
     model.activeProject === null &&

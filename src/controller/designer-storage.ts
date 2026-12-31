@@ -173,6 +173,56 @@ export async function deleteProject(
   }
 }
 
+export type DesignerStorageSummary = {
+  readonly projectCount: number;
+  readonly catalogueMetadataCount: number;
+  readonly designerBytes: null;
+};
+
+export async function readDesignerStorageSummary(): Promise<DesignerStorageSummary> {
+  const database = await openDatabase();
+  try {
+    const transaction = database.transaction(
+      [projectStoreName, catalogueStoreName],
+      "readonly",
+    );
+    const projectRequest = transaction
+      .objectStore(projectStoreName)
+      .count();
+    const catalogueRequest = transaction
+      .objectStore(catalogueStoreName)
+      .count();
+    const [projectCount, catalogueMetadataCount] =
+      await Promise.all([
+        requestDone<number>(projectRequest),
+        requestDone<number>(catalogueRequest),
+      ]);
+    await transactionDone(transaction);
+    return {
+      projectCount,
+      catalogueMetadataCount,
+      designerBytes: null,
+    };
+  } finally {
+    database.close();
+  }
+}
+
+export async function clearDesignerProjects(): Promise<void> {
+  const database = await openDatabase();
+  try {
+    const transaction = database.transaction(
+      [projectStoreName, catalogueStoreName],
+      "readwrite",
+    );
+    transaction.objectStore(projectStoreName).clear();
+    transaction.objectStore(catalogueStoreName).clear();
+    await transactionDone(transaction);
+  } finally {
+    database.close();
+  }
+}
+
 export async function executeStoreEffect(
   effect: DesignerEffect,
 ): Promise<void> {

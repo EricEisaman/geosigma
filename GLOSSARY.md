@@ -24,6 +24,14 @@ _Avoid_: Cache, copy
 The explicit user action that fetches a **Catalog Entry** into a **Snapshot**. Refresh pins a new **Snapshot** and never mutates the old one.
 _Avoid_: Import, download
 
+**Facet**:
+A value-count summary for one categorical field in the current filtered **Dataset** preview. Selecting a facet value applies an explicit filter and recomputes the other facets.
+_Avoid_: Tag cloud, chart filter
+
+**Exploration State**:
+The shareable preview query state for one **Catalog Entry**: filters, facet fields, sort, and page cursor. It is not a **Snapshot** and never pins by itself.
+_Avoid_: View state, hidden query
+
 **Layer**:
 A renderable, toggleable result in a **Project**, built from **Datasets**, rules, geometry, style, or plugin payload.
 _Avoid_: Overlay, visualization
@@ -58,3 +66,7 @@ The one globe viewer canvas currently receiving input, Globe or Designer preview
 **Catalogue Metadata**:
 Lightweight local project metadata loaded at startup without loading inactive project payloads.
 _Avoid_: Project index, project list state, Catalog Entry
+
+**Clearance Level**:
+One of four explicit local data removal scopes: preview cache, fetched **Snapshots**, Designer **Layer Projects** with **Catalogue Metadata**, or all local data excluding app shell and bundled Natural Earth.
+_Avoid_: Cache clear, reset

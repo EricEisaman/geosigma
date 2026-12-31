@@ -1,4 +1,9 @@
 import { readFileSync } from "node:fs";
+import {
+  payloadLineLimit,
+  contentLineLimit,
+  lineLengthLimit,
+} from "./limits.mjs";
 
 const path = process.argv[2];
 const tailCount = Number(process.argv[3] ?? 12);
@@ -29,6 +34,11 @@ lines.forEach((line, index) => {
 console.log("file:", path);
 console.log("lines:", lines.length);
 console.log("max-line:", maxLine, maxLength);
+console.log(
+  "limits: payload", payloadLineLimit,
+  "content", contentLineLimit,
+  "line", lineLengthLimit,
+);
 console.log(
   "placeholder-lines:",
   placeholderLines.join(",") || "none",

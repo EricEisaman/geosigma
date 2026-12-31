@@ -84,8 +84,7 @@ export function renderShell(vm: ShellViewModel): string {
         </section>
         <section id="data" class="wrapper">
           <div class="inner">
-            <h2>Data</h2>
-            <p>Dataset catalog and snapshot pins.</p>
+            <div id="data-root"></div>
           </div>
         </section>
         <section id="design" class="wrapper designer-section">

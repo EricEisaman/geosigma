@@ -23,7 +23,7 @@ import
   "@babylonjs/core/Meshes/Builders/linesBuilder";
 import { Color3, Color4 } from
   "@babylonjs/core/Maths/math.color";
-import { Vector3 } from
+import { Matrix, Vector3 } from
   "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from
@@ -86,6 +86,21 @@ export type GlobeCameraView = {
 
 export type GlobeSurface = "globe" | "designer";
 
+export type GlobeDatasetPoint = {
+  readonly id?: string;
+  readonly longitude: number;
+  readonly latitude: number;
+  readonly color?: string;
+  readonly opacity?: number;
+  readonly scale?: number;
+};
+
+export type GlobeProjectedPoint = {
+  readonly x: number;
+  readonly y: number;
+  readonly visible: boolean;
+};
+
 export type GlobeSurfaces = {
   readonly globe: HTMLCanvasElement;
   readonly designer: HTMLCanvasElement;
@@ -104,6 +119,19 @@ export type GlobeHandle = {
   onCameraView(
     handler: (view: GlobeCameraView) => void,
   ): void;
+  setDatasetPoints(
+    points: readonly GlobeDatasetPoint[],
+  ): void;
+    onDatasetPointPick(
+      handler: (
+        id: string | null,
+        surface: GlobeSurface,
+      ) => void,
+    ): void;
+    projectPoint(
+      longitude: number,
+      latitude: number,
+    ): GlobeProjectedPoint | null;
   setSurface(surface: GlobeSurface): void;
   resize(): void;
   dispose(): void;
@@ -778,6 +806,170 @@ function makeTilePatchMesh(
 
 
 
+const datasetDiscSegments = 10;
+
+function makeDatasetDiscMesh(
+  scene: Scene,
+  name: string,
+  points: readonly GlobeDatasetPoint[],
+  altitude: number,
+  discRadius: number,
+    color: Color3,
+    opacity: number,
+  ): Mesh {
+  const vertsPerPoint = datasetDiscSegments + 1;
+  const positions = new Float32Array(
+    points.length * vertsPerPoint * 3,
+  );
+  const normals = new Float32Array(
+    points.length * vertsPerPoint * 3,
+  );
+  const indices = new Uint32Array(
+    points.length * datasetDiscSegments * 3,
+  );
+  points.forEach((point, index) => {
+    const lon = (point.longitude * Math.PI) / 180;
+    const lat = (point.latitude * Math.PI) / 180;
+    const ring = Math.cos(lat);
+    const nx = ring * Math.sin(lon);
+    const ny = Math.sin(lat);
+    const nz = -ring * Math.cos(lon);
+    const upX = Math.abs(ny) > 0.9 ? 1 : 0;
+    const upY = Math.abs(ny) > 0.9 ? 0 : 1;
+    let tx = upY * nz;
+    let ty = -upX * nz;
+    let tz = upX * ny - upY * nx;
+    const tLen = Math.hypot(tx, ty, tz) || 1;
+    tx /= tLen;
+    ty /= tLen;
+    tz /= tLen;
+    const bx = ny * tz - nz * ty;
+    const by = nz * tx - nx * tz;
+    const bz = nx * ty - ny * tx;
+    const base = index * vertsPerPoint;
+    const writeVertex = (
+      slot: number,
+      x: number,
+      y: number,
+      z: number,
+    ): void => {
+      const offset = (base + slot) * 3;
+      positions[offset] = x;
+      positions[offset + 1] = y;
+      positions[offset + 2] = z;
+      normals[offset] = nx;
+      normals[offset + 1] = ny;
+      normals[offset + 2] = nz;
+    };
+    writeVertex(
+      0,
+      nx * altitude,
+      ny * altitude,
+      nz * altitude,
+    );
+    for (
+      let segment = 0;
+      segment < datasetDiscSegments;
+      segment += 1
+    ) {
+      const angle =
+        (segment / datasetDiscSegments) * Math.PI * 2;
+        const radius =
+          discRadius * (point.scale ?? 1);
+        const cos = Math.cos(angle) * radius;
+        const sin = Math.sin(angle) * radius;
+      writeVertex(
+        segment + 1,
+        nx * altitude + tx * cos + bx * sin,
+        ny * altitude + ty * cos + by * sin,
+        nz * altitude + tz * cos + bz * sin,
+      );
+      const indexOffset =
+        (index * datasetDiscSegments + segment) * 3;
+      indices[indexOffset] = base;
+      indices[indexOffset + 1] = base + segment + 1;
+      indices[indexOffset + 2] =
+        base +
+        ((segment + 1) % datasetDiscSegments) +
+        1;
+    }
+  });
+  const mesh = new Mesh(name, scene);
+  const data = new VertexData();
+  data.positions = positions;
+  data.normals = normals;
+  data.indices = indices;
+  data.applyToMesh(mesh);
+  const material = new StandardMaterial(
+    name + "-material",
+    scene,
+  );
+  material.diffuseColor = color;
+  material.emissiveColor = color;
+  material.disableLighting = true;
+  material.backFaceCulling = false;
+  material.alpha = opacity;
+  if (opacity < 1) {
+    material.transparencyMode =
+      Material.MATERIAL_ALPHABLEND;
+    material.disableDepthWrite = true;
+  }
+  mesh.material = material;
+  mesh.isPickable = false;
+  return mesh;
+}
+function makeDatasetPointGroup(
+  scene: Scene,
+  name: string,
+  points: readonly GlobeDatasetPoint[],
+): Mesh {
+  const parent = new Mesh(name, scene);
+  parent.isPickable = false;
+  const first = points[0];
+  const color = Color3.FromHexString(
+    first?.color ?? "#ff2e8c",
+  );
+  const opacity = first?.opacity ?? 1;
+  const halo = makeDatasetDiscMesh(
+    scene, name + "-halo", points, 1.0115, 0.004,
+    color.scale(0.14), opacity);
+    halo.alphaIndex = 0;
+    parent.addChild(halo);
+  const core = makeDatasetDiscMesh(
+    scene, name + "-core", points, 1.0125, 0.00275,
+    color, opacity);
+    core.alphaIndex = 1;
+    parent.addChild(core);
+  return parent;
+}
+
+function makeDatasetPointsMesh(
+  scene: Scene,
+  points: readonly GlobeDatasetPoint[],
+): Mesh | null {
+  if (points.length === 0) return null;
+  const parent = new Mesh("dataset-points", scene);
+  parent.isPickable = false;
+  const groups = new Map<string, GlobeDatasetPoint[]>();
+  points.forEach((point) => {
+    const key = (point.color ?? "#ff2e8c") + "|" +
+      String(point.opacity ?? 1);
+    const group = groups.get(key);
+    if (group) group.push(point);
+    else groups.set(key, [point]);
+  });
+  let index = 0;
+  groups.forEach((group) => {
+    parent.addChild(makeDatasetPointGroup(
+      scene,
+      "dataset-points-" + index,
+      group,
+    ));
+    index += 1;
+  });
+  return parent;
+}
+
 export async function createGlobe(
   surfaces: GlobeSurfaces,
 ): Promise<GlobeHandle> {
@@ -837,7 +1029,18 @@ export async function createGlobe(
   camera.lowerRadiusLimit = 1.8;
   camera.minZ = 0.01;
   camera.upperRadiusLimit = 6;
+  camera.inertia = 0;
+  camera.panningInertia = 0;
   camera.panningSensibility = 0;
+  camera.movement.input.inputMap.forEach((entry) => {
+    if (
+      entry.interaction === "rotate" &&
+      (entry.source === "pointer" ||
+        entry.source === "touch")
+    ) {
+      entry.sensitivity = 1 / 500;
+    }
+  });
   const light = new HemisphericLight(
     "light", new Vector3(0.5, 1, 0.3), scene);
   light.intensity = 1.1;
@@ -855,6 +1058,132 @@ export async function createGlobe(
   let borderMesh: Mesh | null = null;
   let labelMesh: Mesh | null = null;
   let osmMesh: Mesh | null = null;
+  let datasetPointsMesh: Mesh | null = null;
+    let datasetPoints:
+      readonly GlobeDatasetPoint[] = [];
+    let pickHandler:
+      | ((
+          id: string | null,
+          surface: GlobeSurface,
+        ) => void)
+      | null = null;
+    const projectWith = (
+      transform: Matrix,
+      width: number,
+      height: number,
+      longitude: number,
+      latitude: number,
+    ): GlobeProjectedPoint => {
+      const lon = (longitude * Math.PI) / 180;
+      const lat = (latitude * Math.PI) / 180;
+      const ring = Math.cos(lat);
+      const normal = new Vector3(
+        ring * Math.sin(lon),
+        Math.sin(lat),
+        -ring * Math.cos(lon),
+      );
+      const projected = Vector3.Project(
+        normal.scale(1.0125),
+        Matrix.IdentityReadOnly,
+        transform,
+        camera.viewport.toGlobal(width, height),
+      );
+      const facing = Vector3.Dot(
+        normal,
+        camera.position.normalize(),
+      );
+      return {
+        x: projected.x,
+        y: projected.y,
+        visible: facing > 1 / camera.radius,
+      };
+    };
+    const projectPoint = (
+      longitude: number,
+      latitude: number,
+    ): GlobeProjectedPoint | null => {
+      const rect =
+        activeCanvas().getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        return null;
+      }
+      return projectWith(
+        camera.getViewMatrix().multiply(
+          camera.getProjectionMatrix(),
+        ),
+        rect.width,
+        rect.height,
+        longitude,
+        latitude,
+      );
+    };
+    const pickDatasetPoint = (
+      canvas: HTMLCanvasElement,
+      x: number,
+      y: number,
+    ): void => {
+      if (pickHandler === null) return;
+      const rect = canvas.getBoundingClientRect();
+      const transform = camera.getViewMatrix()
+        .multiply(camera.getProjectionMatrix());
+      let bestId: string | null = null;
+      let bestDistance = 18;
+      datasetPoints.forEach((point) => {
+        if (!point.id) return;
+        const projected = projectWith(
+          transform,
+          rect.width,
+          rect.height,
+          point.longitude,
+          point.latitude,
+        );
+        if (!projected.visible) return;
+        const distance = Math.hypot(
+          projected.x - x,
+          projected.y - y,
+        );
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestId = point.id;
+        }
+      });
+      pickHandler(
+        bestId,
+        canvas === surfaces.designer
+          ? "designer"
+          : "globe",
+      );
+    };
+    let downX = 0;
+    let downY = 0;
+    let downAt = 0;
+    const wirePick = (
+      canvas: HTMLCanvasElement,
+    ): void => {
+      canvas.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        downX = event.clientX;
+        downY = event.clientY;
+        downAt = performance.now();
+      });
+      canvas.addEventListener("pointerup", (event) => {
+        if (event.button !== 0) return;
+        const moved = Math.hypot(
+          event.clientX - downX,
+          event.clientY - downY,
+        );
+        if (moved > 6) return;
+        if (performance.now() - downAt > 600) return;
+        const rect = canvas.getBoundingClientRect();
+        pickDatasetPoint(
+          canvas,
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+        );
+      });
+    };
+    wirePick(surfaces.globe);
+    wirePick(surfaces.designer);
   const patchMeshes = new Map<string, Mesh>();
   const clearPatches = (): void => {
     patchMeshes.forEach((mesh) =>
@@ -945,6 +1274,19 @@ export async function createGlobe(
         }
       });
     },
+    setDatasetPoints: (points) => {
+        datasetPoints = points;
+      datasetPointsMesh?.dispose(false, true);
+      datasetPointsMesh = makeDatasetPointsMesh(
+        scene,
+        points,
+      );
+    },
+      onDatasetPointPick: (handler) => {
+        pickHandler = handler;
+      },
+      projectPoint: (longitude, latitude) =>
+        projectPoint(longitude, latitude),
     onCameraView: (handler) => {
       camera.onViewMatrixChangedObservable.add(
         () => {

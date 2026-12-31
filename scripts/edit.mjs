@@ -1,4 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import {
+  payloadLineLimit,
+  contentLineLimit,
+  lineLengthLimit,
+} from "./limits.mjs";
 
 const [mode, file, a, b] = process.argv.slice(2);
 const modes = [
@@ -76,6 +81,15 @@ after.forEach((line, i) => {
 console.log(`file: ${file}`);
 console.log(`lines: ${after.length}`);
 console.log(`max-line: ${maxAt} ${maxLine}`);
+console.log(
+  `limits: payload ${payloadLineLimit}` +
+  ` content ${contentLineLimit}` +
+  ` line ${lineLengthLimit}`,
+);
+console.log(`content-lines: ${input.length}`);
+console.log(
+  `payload-lines-estimate: ${input.length + 2}`,
+);
 console.log(
   `placeholder-lines: ${bad.join(",") || "none"}`,
 );
