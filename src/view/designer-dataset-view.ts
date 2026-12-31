@@ -4,6 +4,7 @@ export type DesignerDatasetItem = {
   readonly totalRowCount: number;
   readonly pointCount: number;
   readonly fields: readonly string[];
+  readonly syncEnabled: boolean;
   readonly color: string;
   readonly tooltipsEnabled: boolean;
   readonly tooltipFields: readonly string[];
@@ -89,12 +90,11 @@ function tooltipFieldHtml(
 ): string {
   const checked = d.tooltipFields.includes(field)
     ? " checked" : "";
-  const off = d.clusteringEnabled ? " disabled" : "";
   return [
     `<label class="designer-check">`,
     `<input type="checkbox" data-field="tooltip-field"`,
     ` ${dataId(id)} data-field-name="${esc(field)}"`,
-    `${checked}${off} /> ${esc(field)}</label>`,
+    `${checked} /> ${esc(field)}</label>`,
   ].join("");
 }
 
@@ -160,6 +160,15 @@ function clusterHtml(id: string, d: DesignerDatasetItem): string {
   ].join("");
 }
 
+function syncHtml(id: string, d: DesignerDatasetItem): string {
+  const checked = d.syncEnabled ? " checked" : "";
+  return [
+    `<label class="designer-check">`,
+    `<input type="checkbox" data-field="dataset-sync"`,
+    ` ${dataId(id)}${checked} /> Sync</label>`,
+  ].join("");
+}
+
 export function datasetPresentationHtml(
   id: string,
   d: DesignerDatasetItem | null,
@@ -170,15 +179,21 @@ export function datasetPresentationHtml(
     .join("");
   const tipLabel = d.tooltipsEnabled
     ? "Disable Tooltips" : "Enable Tooltips";
+  const hint = d.clusteringEnabled
+    ? `<p class="designer-empty">` +
+      `Selected numeric fields show means.</p>`
+    : "";
   return [
     `<section class="designer-presentation-section"`,
     ` aria-label="Dataset presentation">`,
+    syncHtml(id, d),
     summaryHtml(d),
     colorHtml(id, d),
     toggleButton("toggle-tooltips", id, tipLabel,
-      d.tooltipsEnabled, d.clusteringEnabled),
+      d.tooltipsEnabled, false),
     `<fieldset class="designer-tooltip-fields">`,
     `<legend>Tooltip fields</legend>`,
+    hint,
     `<div class="designer-tooltip-field-list">${fields}</div>`,
     `</fieldset>`,
     clusterHtml(id, d),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  datasetSourceSyncEnabled,
   presentationForRestoredDatasetLayer,
   previewDesignLayer,
   sharedProjectRestoreFromParams,
@@ -131,7 +132,7 @@ describe("layer project schema", () => {
   it("decodes dataset share layers as placeholders", () => {
     const presentation = {
       color: "#123abc",
-      tooltipsEnabled: false,
+      tooltipsEnabled: true,
       tooltipFields: ["name", "country"],
       clusteringEnabled: true,
       clusterMethod: "elbow" as const,
@@ -210,6 +211,124 @@ describe("layer project schema", () => {
     });
   });
 
+  it("validates, prunes, shares, and restores Sync", () => {
+    const syncProject: LayerProject = {
+      ...project,
+      syncByCatalogEntryId: {
+        plants: false,
+        earthquakes: true,
+        orphan: false,
+      },
+      layers: [
+        {
+          id: "dataset-1",
+          name: "Plants",
+          kind: "dataset-catalog",
+          visible: true,
+          opacity: 1,
+          payload: {
+            source: {
+              catalogEntryId: "plants",
+              title: "Plants",
+              provider: "Provider",
+              exploration: {
+                filters: [],
+                facetFields: [],
+                sort: null,
+                pageCursor: "cursor",
+              },
+              representedRowCount: 0,
+              totalRowCount: 0,
+              fetchedAt: "2026-12-28T00:00:00.000Z",
+            },
+            fields: ["name"],
+            points: [],
+            presentation: {
+              color: "#123abc",
+              tooltipsEnabled: true,
+              tooltipFields: ["name"],
+              clusteringEnabled: false,
+              clusterMethod: "elbow",
+              automaticClusterCount: 1,
+              clusterCountOverride: 1,
+              clusterVisualScale: 1,
+            },
+          },
+        },
+        {
+          id: "dataset-2",
+          name: "Earthquakes",
+          kind: "dataset-catalog",
+          visible: true,
+          opacity: 1,
+          payload: {
+            source: {
+              catalogEntryId: "earthquakes",
+              title: "Earthquakes",
+              provider: "Provider",
+              exploration: {
+                filters: [],
+                facetFields: [],
+                sort: null,
+                pageCursor: "cursor",
+              },
+              representedRowCount: 0,
+              totalRowCount: 0,
+              fetchedAt: "2026-12-28T00:00:00.000Z",
+            },
+            fields: ["magnitude"],
+            points: [],
+            presentation: {
+              color: "#123abc",
+              tooltipsEnabled: true,
+              tooltipFields: ["magnitude"],
+              clusteringEnabled: false,
+              clusterMethod: "elbow",
+              automaticClusterCount: 1,
+              clusterCountOverride: 1,
+              clusterVisualScale: 1,
+            },
+          },
+        },
+      ],
+    };
+    const result = validateLayerProject(syncProject);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.project.syncByCatalogEntryId).toEqual({
+      plants: false,
+      earthquakes: true,
+    });
+    expect(
+      datasetSourceSyncEnabled(result.project, "plants"),
+    ).toBe(false);
+    expect(
+      datasetSourceSyncEnabled(result.project, "missing"),
+    ).toBe(true);
+    const params = shareParamsForProject(result.project);
+    expect(
+      JSON.parse(params.get("syncByCatalogEntryId") ?? ""),
+    ).toEqual({
+      plants: false,
+      earthquakes: true,
+    });
+    expect(
+      sharedProjectRestoreFromParams(params)?.project
+        .syncByCatalogEntryId,
+    ).toEqual({
+      plants: false,
+      earthquakes: true,
+    });
+    expect(
+      validateLayerProject({
+        ...syncProject,
+        syncByCatalogEntryId: { plants: "no" },
+      }).ok,
+    ).toBe(false);
+    params.set("syncByCatalogEntryId", "{");
+    expect(sharedProjectRestoreFromParams(params)).toBeNull();
+  });
+
   it("adjusts restored dataset presentation", () => {
     const presentation = {
       color: "#123abc",
@@ -229,8 +348,8 @@ describe("layer project schema", () => {
       ),
     ).toEqual({
       ...presentation,
-      tooltipFields: ["name"],
-      tooltipsEnabled: false,
+      tooltipFields: ["name", "country"],
+      tooltipsEnabled: true,
       clusteringEnabled: true,
       automaticClusterCount: 2,
       clusterCountOverride: 2,
@@ -242,7 +361,7 @@ describe("layer project schema", () => {
         0,
       ),
     ).toMatchObject({
-      tooltipFields: ["name"],
+      tooltipFields: ["name", "country"],
       tooltipsEnabled: true,
       clusteringEnabled: false,
       automaticClusterCount: 1,

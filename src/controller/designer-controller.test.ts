@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDatasetLayer,
+  adjustDatasetLayerClusterCount,
   catalogueLoaded,
   createProject,
   deleteLayer,
@@ -14,7 +15,12 @@ import {
   requestActivateProject,
   requestSaveDraft,
   selectLayer,
+  setDatasetLayerClusterMethod,
+  setDatasetLayerClusterVisualScale,
+  setDatasetLayerClusteringEnabled,
   setDatasetLayerColor,
+  setDatasetLayerSyncEnabled,
+  setDatasetLayerTooltipField,
   setDatasetLayerTooltipsEnabled,
   setLayerOpacity,
   setLayerVisible,
@@ -25,6 +31,8 @@ import {
 import { emptyDatasetExploration } from "../model/dataset-exploration";
 import {
   defaultDatasetLayerPresentation,
+  effectiveClusterCount,
+  isDatasetLayer,
   type DatasetLayerPayload,
 } from "../model/layer-project";
 
@@ -63,6 +71,101 @@ function createdWithLayer() {
   return draftPersisted(
     requestSaveDraft(added, now).model,
   ).model;
+}
+
+function datasetPresentation(
+  model: ReturnType<typeof initialDesignerModel>,
+  layerId: string,
+) {
+  const layer = model.draftProject?.layers.find(
+    (item) => item.id === layerId,
+  );
+  if (layer === undefined || !isDatasetLayer(layer)) {
+    throw new Error("Expected dataset layer " + layerId);
+  }
+  return layer.payload.presentation;
+}
+
+function syncPayload(
+  catalogEntryId: string,
+  fields: readonly string[],
+  tooltipFields: readonly string[],
+  clusterVisualScale: number,
+): DatasetLayerPayload {
+  return {
+    ...datasetPayload,
+    source: {
+      ...datasetPayload.source,
+      catalogEntryId,
+      title: catalogEntryId,
+    },
+    fields,
+    presentation: {
+      ...defaultDatasetLayerPresentation(fields),
+      tooltipFields,
+      clusterVisualScale,
+    },
+  };
+}
+
+function togglePayload(
+  catalogEntryId: string,
+  tooltipsEnabled: boolean,
+  clusteringEnabled: boolean,
+): DatasetLayerPayload {
+  const payload = syncPayload(
+    catalogEntryId,
+    ["name"],
+    ["name"],
+    1,
+  );
+  return {
+    ...payload,
+    source: {
+      ...payload.source,
+      representedRowCount: 1,
+      totalRowCount: 1,
+    },
+    points: [
+      { longitude: 0, latitude: 0, row: { name: "A" } },
+    ],
+    presentation: {
+      ...payload.presentation,
+      tooltipsEnabled,
+      clusteringEnabled,
+      automaticClusterCount: 1,
+      clusterCountOverride: null,
+    },
+  };
+}
+
+function powerPlantPayload(
+  country: string,
+  pointCount: number,
+): DatasetLayerPayload {
+  const fields = ["name", "country", "capacity_mw"];
+  return {
+    source: {
+      catalogEntryId: "datasette/global-power-plants",
+      title: "Global Power Plant Database",
+      provider: "World Resources Institute",
+      exploration: emptyDatasetExploration,
+      representedRowCount: pointCount,
+      totalRowCount: pointCount,
+      fetchedAt: now,
+    },
+    fields,
+    points: Array.from({ length: pointCount }, (_, index) => ({
+      longitude: index,
+      latitude: index / 10,
+      row: {
+        name: country + " plant " + String(index),
+        country,
+        capacity_mw: 100 + index,
+      },
+    })),
+    presentation: defaultDatasetLayerPresentation(fields),
+  };
 }
 
 describe("designer controller", () => {
@@ -162,6 +265,11 @@ describe("designer controller", () => {
       "dataset-1",
       true,
     ).model;
+    model = setDatasetLayerTooltipsEnabled(
+      model,
+      "dataset-2",
+      true,
+    ).model;
     model = setLayerVisible(model, "dataset-1", false).model;
     model = setLayerOpacity(model, "dataset-1", 0.4).model;
     const layers = model.draftProject?.layers ?? [];
@@ -186,12 +294,488 @@ describe("designer controller", () => {
       fields: ["magnitude"],
       presentation: {
         color: "#00d4ff",
-        tooltipsEnabled: false,
+        tooltipsEnabled: true,
         clusteringEnabled: true,
         clusterMethod: "elbow",
         clusterCountOverride: 2,
         clusterVisualScale: 1.5,
       },
+    });
+  });
+
+  it("syncs fields and scale by exact dataset source", () => {
+    let model = addDatasetLayer(
+      created(),
+      "dataset-1",
+      "Power plants",
+      syncPayload(
+        "power-plants",
+        ["name", "capacity_mw", "country"],
+        ["name"],
+        1,
+      ),
+    ).model;
+    model = addDatasetLayer(
+      model,
+      "dataset-2",
+      "More power plants",
+      syncPayload(
+        "power-plants",
+        ["name", "capacity_mw"],
+        ["capacity_mw"],
+        2,
+      ),
+    ).model;
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipFields: ["name"],
+      clusterVisualScale: 1,
+    });
+    model = addDatasetLayer(
+      model,
+      "dataset-3",
+      "Earthquakes",
+      syncPayload(
+        "earthquakes",
+        ["magnitude", "depth"],
+        ["magnitude"],
+        1.5,
+      ),
+    ).model;
+    model = setDatasetLayerTooltipField(
+      model,
+      "dataset-1",
+      "capacity_mw",
+      true,
+    ).model;
+    model = setDatasetLayerClusterVisualScale(
+      model,
+      "dataset-2",
+      2.25,
+    ).model;
+    model = setDatasetLayerColor(
+      model,
+      "dataset-1",
+      "#123abc",
+    ).model;
+    expect(datasetPresentation(model, "dataset-1")).toMatchObject({
+      tooltipFields: ["name", "capacity_mw"],
+      clusterVisualScale: 2.25,
+      color: "#123abc",
+    });
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipFields: ["name", "capacity_mw"],
+      clusterVisualScale: 2.25,
+      color: "#123abc",
+    });
+    expect(datasetPresentation(model, "dataset-3")).toMatchObject({
+      tooltipFields: ["magnitude"],
+      clusterVisualScale: 1.5,
+      color: "#ff2e8c",
+    });
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "dataset-2",
+      false,
+    ).model;
+    model = setDatasetLayerTooltipField(
+      model,
+      "dataset-1",
+      "country",
+      true,
+    ).model;
+    model = setDatasetLayerClusterVisualScale(
+      model,
+      "dataset-1",
+      3,
+    ).model;
+    expect(datasetPresentation(model, "dataset-1")).toMatchObject({
+      tooltipFields: ["name", "capacity_mw", "country"],
+      clusterVisualScale: 3,
+    });
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipFields: ["name", "capacity_mw"],
+      clusterVisualScale: 2.25,
+    });
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "dataset-2",
+      true,
+    ).model;
+    expect(datasetPresentation(model, "dataset-1")).toMatchObject({
+      tooltipFields: ["name", "capacity_mw"],
+      clusterVisualScale: 2.25,
+    });
+  });
+
+  it("inherits Sync state and preserves missing fields", () => {
+    let model = addDatasetLayer(
+      created(),
+      "dataset-1",
+      "Power plants",
+      syncPayload(
+        "power-plants",
+        ["name", "capacity_mw", "country"],
+        ["name", "country"],
+        1.4,
+      ),
+    ).model;
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "dataset-1",
+      false,
+    ).model;
+    model = addDatasetLayer(
+      model,
+      "dataset-2",
+      "More power plants",
+      syncPayload(
+        "power-plants",
+        ["name", "capacity_mw"],
+        ["capacity_mw"],
+        2,
+      ),
+    ).model;
+    expect(model.draftProject?.syncByCatalogEntryId).toEqual({
+      "power-plants": false,
+    });
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipFields: ["capacity_mw"],
+      clusterVisualScale: 2,
+    });
+    model = setDatasetLayerTooltipField(
+      model,
+      "dataset-2",
+      "capacity_mw",
+      false,
+    ).model;
+    model = setDatasetLayerTooltipField(
+      model,
+      "dataset-2",
+      "name",
+      true,
+    ).model;
+    expect(datasetPresentation(model, "dataset-1")).toMatchObject({
+      tooltipFields: ["name", "country"],
+      clusterVisualScale: 1.4,
+    });
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipFields: ["name"],
+      clusterVisualScale: 2,
+    });
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "dataset-1",
+      true,
+    ).model;
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipFields: ["name", "country"],
+      clusterVisualScale: 1.4,
+    });
+    model = addDatasetLayer(
+      model,
+      "dataset-3",
+      "Third power plants",
+      syncPayload(
+        "power-plants",
+        ["name"],
+        [],
+        3,
+      ),
+    ).model;
+    expect(datasetPresentation(model, "dataset-3")).toMatchObject({
+      tooltipFields: ["name", "country"],
+      clusterVisualScale: 1.4,
+    });
+    model = deleteLayer(model, "dataset-1").model;
+    model = deleteLayer(model, "dataset-2").model;
+    model = deleteLayer(model, "dataset-3").model;
+    expect(
+      model.draftProject?.syncByCatalogEntryId,
+    ).toBeUndefined();
+    model = addDatasetLayer(
+      model,
+      "dataset-4",
+      "Power plants again",
+      syncPayload(
+        "power-plants",
+        ["name", "capacity_mw"],
+        ["capacity_mw"],
+        2,
+      ),
+    ).model;
+    model = addDatasetLayer(
+      model,
+      "dataset-5",
+      "More power plants again",
+      syncPayload(
+        "power-plants",
+        ["name", "capacity_mw"],
+        ["name"],
+        3,
+      ),
+    ).model;
+    expect(datasetPresentation(model, "dataset-5")).toMatchObject({
+      tooltipFields: ["capacity_mw"],
+      clusterVisualScale: 2,
+    });
+  });
+
+  it("syncs tooltip and clustering toggles by source", () => {
+    let model = addDatasetLayer(
+      created(),
+      "dataset-1",
+      "Power plants",
+      togglePayload("power-plants", true, false),
+    ).model;
+    model = addDatasetLayer(
+      model,
+      "dataset-2",
+      "More power plants",
+      togglePayload("power-plants", false, true),
+    ).model;
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipsEnabled: true,
+      clusteringEnabled: false,
+    });
+    model = addDatasetLayer(
+      model,
+      "dataset-3",
+      "Earthquakes",
+      togglePayload("earthquakes", true, false),
+    ).model;
+    model = setDatasetLayerTooltipsEnabled(
+      model,
+      "dataset-1",
+      false,
+    ).model;
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipsEnabled: false,
+      clusteringEnabled: false,
+    });
+    expect(datasetPresentation(model, "dataset-3")).toMatchObject({
+      tooltipsEnabled: true,
+      clusteringEnabled: false,
+    });
+    model = setDatasetLayerClusteringEnabled(
+      model,
+      "dataset-2",
+      true,
+    ).model;
+    expect(datasetPresentation(model, "dataset-1")).toMatchObject({
+      tooltipsEnabled: false,
+      clusteringEnabled: true,
+    });
+    expect(datasetPresentation(model, "dataset-3")).toMatchObject({
+      tooltipsEnabled: true,
+      clusteringEnabled: false,
+    });
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "dataset-2",
+      false,
+    ).model;
+    model = setDatasetLayerTooltipsEnabled(
+      model,
+      "dataset-1",
+      true,
+    ).model;
+    model = setDatasetLayerClusteringEnabled(
+      model,
+      "dataset-1",
+      false,
+    ).model;
+    expect(datasetPresentation(model, "dataset-1")).toMatchObject({
+      tooltipsEnabled: true,
+      clusteringEnabled: false,
+    });
+    expect(datasetPresentation(model, "dataset-2")).toMatchObject({
+      tooltipsEnabled: false,
+      clusteringEnabled: true,
+    });
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "dataset-2",
+      true,
+    ).model;
+    expect(datasetPresentation(model, "dataset-1")).toMatchObject({
+      tooltipsEnabled: false,
+      clusteringEnabled: true,
+    });
+    model = addDatasetLayer(
+      model,
+      "dataset-4",
+      "Third power plants",
+      togglePayload("power-plants", true, false),
+    ).model;
+    expect(datasetPresentation(model, "dataset-4")).toMatchObject({
+      tooltipsEnabled: false,
+      clusteringEnabled: true,
+    });
+  });
+
+  it("syncs full Presentation for same power plant source", () => {
+    let model = addDatasetLayer(
+      created(),
+      "us-power-plants",
+      "U.S. Power Plants",
+      powerPlantPayload("USA", 8),
+    ).model;
+    model = addDatasetLayer(
+      model,
+      "chinese-power-plants",
+      "Chinese Power Plants",
+      powerPlantPayload("CHN", 6),
+    ).model;
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "chinese-power-plants",
+      false,
+    ).model;
+    model = setDatasetLayerColor(
+      model,
+      "us-power-plants",
+      "#7c3aed",
+    ).model;
+    model = setDatasetLayerTooltipsEnabled(
+      model,
+      "chinese-power-plants",
+      true,
+    ).model;
+    model = setDatasetLayerClusteringEnabled(
+      model,
+      "chinese-power-plants",
+      true,
+    ).model;
+    expect(
+      datasetPresentation(model, "us-power-plants"),
+    ).toMatchObject({
+      color: "#7c3aed",
+      tooltipsEnabled: false,
+      clusteringEnabled: false,
+      automaticClusterCount: null,
+    });
+    expect(
+      effectiveClusterCount(
+        datasetPresentation(model, "chinese-power-plants"),
+      ),
+    ).not.toBeNull();
+    model = setDatasetLayerSyncEnabled(
+      model,
+      "chinese-power-plants",
+      true,
+    ).model;
+    expect(
+      datasetPresentation(model, "us-power-plants"),
+    ).toEqual(
+      datasetPresentation(model, "chinese-power-plants"),
+    );
+    expect(
+      effectiveClusterCount(
+        datasetPresentation(model, "us-power-plants"),
+      ),
+    ).not.toBeNull();
+    model = setDatasetLayerColor(
+      model,
+      "chinese-power-plants",
+      "#00d4ff",
+    ).model;
+    model = setDatasetLayerClusterMethod(
+      model,
+      "chinese-power-plants",
+      "elbow",
+    ).model;
+    expect(
+      datasetPresentation(model, "us-power-plants"),
+    ).toEqual(
+      datasetPresentation(model, "chinese-power-plants"),
+    );
+    model = adjustDatasetLayerClusterCount(
+      model,
+      "chinese-power-plants",
+      1,
+    ).model;
+    expect(
+      datasetPresentation(model, "us-power-plants"),
+    ).toEqual(
+      datasetPresentation(model, "chinese-power-plants"),
+    );
+    model = setDatasetLayerTooltipField(
+      model,
+      "chinese-power-plants",
+      "capacity_mw",
+      false,
+    ).model;
+    model = setDatasetLayerClusterVisualScale(
+      model,
+      "chinese-power-plants",
+      2.5,
+    ).model;
+    expect(
+      datasetPresentation(model, "us-power-plants"),
+    ).toEqual(
+      datasetPresentation(model, "chinese-power-plants"),
+    );
+    model = addDatasetLayer(
+      model,
+      "more-power-plants",
+      "More Power Plants",
+      powerPlantPayload("CAN", 3),
+    ).model;
+    const inherited = datasetPresentation(
+      model,
+      "more-power-plants",
+    );
+    expect(inherited).toMatchObject({
+      color: "#00d4ff",
+      tooltipsEnabled: true,
+      clusteringEnabled: true,
+      clusterMethod: "elbow",
+      clusterVisualScale: 2.5,
+      tooltipFields: ["name", "country"],
+    });
+    expect(effectiveClusterCount(inherited)).not.toBeNull();
+    expect(
+      effectiveClusterCount(inherited),
+    ).toBeLessThanOrEqual(3);
+  });
+
+  it("keeps tooltips enabled when clustering is enabled", () => {
+    const payload: DatasetLayerPayload = {
+      ...datasetPayload,
+      source: {
+        ...datasetPayload.source,
+        representedRowCount: 3,
+        totalRowCount: 3,
+      },
+      points: [0, 1, 2].map((index) => ({
+        longitude: index,
+        latitude: index,
+        row: { name: "Plant " + String(index) },
+      })),
+      presentation: {
+        ...defaultDatasetLayerPresentation(["name"]),
+        tooltipsEnabled: true,
+      },
+    };
+    let model = addDatasetLayer(
+      created(),
+      "dataset-1",
+      "Power plants",
+      payload,
+    ).model;
+    model = setDatasetLayerClusteringEnabled(
+      model,
+      "dataset-1",
+      true,
+    ).model;
+    const layer = model.draftProject?.layers[0];
+    expect(layer).toBeDefined();
+    if (layer === undefined || !isDatasetLayer(layer)) {
+      throw new Error("Expected a dataset layer");
+    }
+    expect(layer.payload.presentation).toMatchObject({
+      tooltipsEnabled: true,
+      clusteringEnabled: true,
     });
   });
 

@@ -27,4 +27,15 @@ describe("k-means clustering", () => {
       clusterPoints(points, 2).map((cluster) => cluster.count),
     ).toEqual([3, 3]);
   });
+
+  it("returns member indices for each cluster", () => {
+    expect(
+      clusterPoints(points, 2).map(
+        (cluster) => cluster.memberIndices,
+      ),
+    ).toEqual([
+      [0, 1, 2],
+      [3, 4, 5],
+    ]);
+  });
 });

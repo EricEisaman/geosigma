@@ -31,9 +31,9 @@ export function renderShell(vm: ShellViewModel): string {
             <li>
               <a href="#globe" class="active">Globe</a>
             </li>
-            <li><a href="#layers">Layers</a></li>
             <li><a href="#data">Data</a></li>
             <li><a href="#design">Design</a></li>
+            <li><a href="#projects">Projects</a></li>
           </ul>
         </nav>
       </div>
@@ -76,12 +76,6 @@ export function renderShell(vm: ShellViewModel): string {
             <span class="fullscreen-icon"></span>
           </button>
         </section>
-        <section id="layers" class="wrapper">
-          <div class="inner">
-            <h2>Layers</h2>
-            <p>Layer catalog, style, and provenance.</p>
-          </div>
-        </section>
         <section id="data" class="wrapper">
           <div class="inner">
             <div id="data-root"></div>
@@ -89,6 +83,12 @@ export function renderShell(vm: ShellViewModel): string {
         </section>
         <section id="design" class="wrapper designer-section">
           <div id="designer-root"></div>
+        </section>
+        <section id="projects" class="wrapper">
+          <div class="inner">
+            <h2>Projects</h2>
+            <p>Project catalog under construction.</p>
+          </div>
         </section>
       </main>
       <footer id="footer" class="wrapper">

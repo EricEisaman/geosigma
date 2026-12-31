@@ -33,6 +33,12 @@ import type {
   GlobeHandle,
   GlobeSurface,
 } from "./view/globe-view";
+import {
+  clusterTooltipCountText,
+  clusterTooltipMeanRows,
+  clusterTooltipMeanText,
+  clusterTooltipTitle,
+} from "./model/cluster-tooltip";
 import { clusterPoints } from "./model/kmeans";
 import {
   addDatasetLayer,
@@ -41,6 +47,7 @@ import {
   setDatasetLayerClusterVisualScale,
   setDatasetLayerClusteringEnabled,
   setDatasetLayerColor,
+  setDatasetLayerSyncEnabled,
   setDatasetLayerTooltipField,
   setDatasetLayerTooltipsEnabled,
   catalogueLoaded,
@@ -81,6 +88,7 @@ import {
 } from "./controller/designer-storage";
 import {
   validateLayerProject,
+  datasetSourceSyncEnabled,
   defaultDatasetLayerPresentation,
   effectiveClusterCount,
   isDatasetLayer,
@@ -622,12 +630,26 @@ let dataAbort: AbortController | null = null;
 let dataWorker: DataWorkerClient | null = null;
 let dataOperationId = 0;
 let dataStorageRefreshId = 0;
-type DatasetTooltipTarget = {
-  readonly longitude: number;
-  readonly latitude: number;
-  readonly fields: readonly string[];
-  readonly row: Readonly<Record<string, unknown>>;
-};
+type DatasetTooltipTarget =
+  | {
+      readonly kind: "point";
+      readonly longitude: number;
+      readonly latitude: number;
+      readonly fields: readonly string[];
+      readonly row: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly kind: "cluster";
+      readonly longitude: number;
+      readonly latitude: number;
+      readonly title: string;
+      readonly count: number;
+      readonly fields: readonly string[];
+      readonly rows: readonly Readonly<
+        Record<string, unknown>
+      >[];
+      readonly memberIndices: readonly number[];
+    };
 const emptyDatasetPoints: readonly DatasetPoint[] = [];
 let renderedDatasetInputs: readonly unknown[] = [];
 const clusterCache = new WeakMap<
@@ -1012,24 +1034,49 @@ function datasetLayerPoints(
         clusters = clusterPoints(points, count);
         byCount.set(count, clusters);
       }
-      return clusters.map((cluster) => ({
-        longitude: cluster.longitude,
-        latitude: cluster.latitude,
-        color: presentation.color,
-        opacity: layer.opacity,
-        scale:
-          Math.sqrt(cluster.count) *
-          presentation.clusterVisualScale,
-      }));
+      const pickable = presentation.tooltipsEnabled;
+      const selectedFields = layer.payload.fields.filter(
+        (field) => presentation.tooltipFields.includes(field),
+      );
+      const rows = pickable
+        ? points.map((point) => point.row)
+        : [];
+      return clusters.map((cluster, index) => {
+        const id = layer.id + ":cluster:" + String(index);
+        if (pickable) {
+          tooltipTargets.set(id, {
+            kind: "cluster",
+            longitude: cluster.longitude,
+            latitude: cluster.latitude,
+            title: clusterTooltipTitle(
+              layer.payload.source.catalogEntryId,
+              layer.payload.source.title,
+            ),
+            count: cluster.count,
+            fields: selectedFields,
+            rows,
+            memberIndices: cluster.memberIndices,
+          });
+        }
+        return {
+          ...(pickable ? { id } : {}),
+          longitude: cluster.longitude,
+          latitude: cluster.latitude,
+          color: presentation.color,
+          opacity: layer.opacity,
+          scale:
+            Math.sqrt(cluster.count) *
+            presentation.clusterVisualScale,
+        };
+      });
     }
   }
-  const pickable =
-    presentation.tooltipsEnabled &&
-    !presentation.clusteringEnabled;
+  const pickable = presentation.tooltipsEnabled;
   return points.map((point, index) => {
     const id = layer.id + ":" + String(index);
     if (pickable) {
       tooltipTargets.set(id, {
+        kind: "point",
         longitude: point.longitude,
         latitude: point.latitude,
         fields: presentation.tooltipFields,
@@ -1170,6 +1217,37 @@ function renderDatasetTooltip(): void {
     tooltipElement = document.createElement("div");
     tooltipElement.className = "dataset-tooltip";
     tooltipElement.setAttribute("role", "status");
+  }
+  if (target.kind === "cluster") {
+    const title = document.createElement("div");
+    title.className = "dataset-tooltip-title";
+    title.textContent = target.title;
+    const count = document.createElement("div");
+    count.className = "dataset-tooltip-count";
+    count.textContent = clusterTooltipCountText(target.count);
+    const meanRows = clusterTooltipMeanRows(
+      target.fields,
+      target.rows,
+      target.memberIndices,
+    );
+    tooltipElement.replaceChildren(
+      title,
+      count,
+      ...meanRows.map((meanRow) => {
+        const row = document.createElement("div");
+        row.className = "dataset-tooltip-row";
+        const name = document.createElement("span");
+        name.className = "dataset-tooltip-field";
+        name.textContent = meanRow.field;
+        const value = document.createElement("span");
+        value.className = "dataset-tooltip-value";
+        value.textContent = clusterTooltipMeanText(meanRow);
+        row.append(name, value);
+        return row;
+      }),
+    );
+    positionDatasetTooltip();
+    return;
   }
   const fields =
     target.fields.length > 0
@@ -2915,6 +2993,7 @@ function handleDesignerShareHash(): boolean {
 }
 
 function designerDatasetItem(
+  project: LayerProject | null,
   layer: LayerProject["layers"][number],
 ) {
   if (!isDatasetLayer(layer)) return null;
@@ -2927,6 +3006,13 @@ function designerDatasetItem(
     totalRowCount: payload.source.totalRowCount,
     pointCount: payload.points.length,
     fields: payload.fields,
+    syncEnabled:
+      project === null
+        ? true
+        : datasetSourceSyncEnabled(
+            project,
+            payload.source.catalogEntryId,
+          ),
     color: presentation.color,
     tooltipsEnabled: presentation.tooltipsEnabled,
     tooltipFields: presentation.tooltipFields,
@@ -2954,7 +3040,7 @@ function designerViewModel(): DesignerViewModel {
       opacity: layer.opacity,
       selected: layer.id === designerModel.selectedLayerId,
       supported: isDatasetLayer(layer),
-      dataset: designerDatasetItem(layer),
+      dataset: designerDatasetItem(project, layer),
     })) ?? []
   const preview = dataModel.preview;
   const previewEntry =
@@ -3481,6 +3567,16 @@ function wireDesigner(): void {
       if (field === "dataset-color-hex" && id) {
         dispatchDesigner(
           setDatasetLayerColor(designerModel, id, target.value),
+        );
+        syncDatasetPoints();
+      }
+      if (field === "dataset-sync" && id) {
+        dispatchDesigner(
+          setDatasetLayerSyncEnabled(
+            designerModel,
+            id,
+            target.checked,
+          ),
         );
         syncDatasetPoints();
       }
