@@ -67,12 +67,35 @@ describe("surface FSM", () => {
     expect(fsm.state).toBe("globe-fullscreen");
   });
 
+  it("locks data fullscreen and preserves surface", () => {
+    const globe = createSurfaceFsm("");
+    globe.send("enter-data-fullscreen");
+    expect(globe.state).toBe("data-fullscreen-globe");
+    expect(globe.send("pointer-designer")).toBe(false);
+    expect(globe.send("hash-designer")).toBe(false);
+    globe.send("exit-fullscreen-globe");
+    expect(globe.state).toBe("globe");
+
+    const designer = createSurfaceFsm("#design");
+    designer.send("enter-page-fullscreen");
+    designer.send("enter-data-fullscreen");
+    expect(designer.state).toBe(
+      "data-fullscreen-designer",
+    );
+    designer.send("exit-fullscreen-designer");
+    expect(designer.state).toBe("designer");
+  });
+
   it("maps every state to its surface", () => {
     expect(surfaceOf("globe")).toBe("globe");
     expect(surfaceOf("globe-fullscreen")).toBe("globe");
     expect(surfaceOf("page-fullscreen-globe")).toBe("globe");
     expect(surfaceOf("designer")).toBe("designer");
     expect(surfaceOf("designer-fullscreen")).toBe("designer");
+    expect(surfaceOf("data-fullscreen-globe")).toBe("globe");
+    expect(surfaceOf("data-fullscreen-designer")).toBe(
+      "designer",
+    );
     expect(surfaceOf("page-fullscreen-designer")).toBe("designer");
   });
 });

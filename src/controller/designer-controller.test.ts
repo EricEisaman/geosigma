@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addLabelLayer,
-  addLabelRule,
+  addDatasetLayer,
   catalogueLoaded,
   createProject,
   deleteLayer,
@@ -14,11 +13,20 @@ import {
   renameLayer,
   requestActivateProject,
   requestSaveDraft,
+  selectLayer,
+  setDatasetLayerColor,
+  setDatasetLayerTooltipsEnabled,
+  setLayerOpacity,
+  setLayerVisible,
   setPreviewMode,
   storageInfoLoaded,
-  toggleLabelRule,
   undo,
 } from "./designer-controller";
+import { emptyDatasetExploration } from "../model/dataset-exploration";
+import {
+  defaultDatasetLayerPresentation,
+  type DatasetLayerPayload,
+} from "../model/layer-project";
 
 const now = "2026-12-28T00:00:00.000Z";
 
@@ -26,29 +34,60 @@ function created() {
   return createProject(initialDesignerModel(), {
     id: "project-1",
     name: "Design",
-    layerId: "labels-1",
     now,
   }).model;
 }
 
+const datasetPayload: DatasetLayerPayload = {
+  source: {
+    catalogEntryId: "power-plants",
+    title: "Power plants",
+    provider: "Test",
+    exploration: emptyDatasetExploration,
+    representedRowCount: 0,
+    totalRowCount: 0,
+    fetchedAt: now,
+  },
+  fields: ["name"],
+  points: [],
+  presentation: defaultDatasetLayerPresentation(["name"]),
+};
+
+function createdWithLayer() {
+  const added = addDatasetLayer(
+    created(),
+    "dataset-1",
+    "Power plants",
+    datasetPayload,
+  ).model;
+  return draftPersisted(
+    requestSaveDraft(added, now).model,
+  ).model;
+}
+
 describe("designer controller", () => {
-  it("creates a project with one selected label layer", () => {
+  it("creates a project with no layers", () => {
     const model = created();
     expect(model.activeProject?.baseMap).toEqual({
       kind: "osm",
       style: "voyager",
     });
-    expect(model.activeProject?.layers).toHaveLength(1);
-    expect(model.selectedLayerId).toBe("labels-1");
+    expect(model.activeProject?.layers).toEqual([]);
+    expect(model.selectedLayerId).toBeNull();
     expect(model.catalogue[0]?.id).toBe("project-1");
   });
 
   it("edits draft by structural sharing", () => {
-    let model = created();
-    model = addLabelLayer(model, "labels-2", "More").model;
+    let model = createdWithLayer();
+    model = addDatasetLayer(
+      model,
+      "dataset-2",
+      "More",
+      datasetPayload,
+    ).model;
     const active = model.activeProject;
     const draftBefore = model.draftProject;
-    model = renameLayer(model, "labels-1", "Capitals").model;
+    model = renameLayer(model, "dataset-1", "Plants").model;
     expect(model.activeProject).toBe(active);
     expect(model.draftProject?.baseMap).toBe(
       draftBefore?.baseMap,
@@ -60,109 +99,152 @@ describe("designer controller", () => {
       draftBefore?.layers[0]?.payload,
     );
     expect(model.draftProject?.layers[0]?.name).toBe(
-      "Capitals",
+      "Plants",
     );
   });
 
   it("coalesces rename edits by event key", () => {
-    let model = created();
-    model = renameLayer(model, "labels-1", "C").model;
-    model = renameLayer(model, "labels-1", "Capitals").model;
+    let model = createdWithLayer();
+    model = renameLayer(model, "dataset-1", "C").model;
+    model = renameLayer(model, "dataset-1", "Plants").model;
     expect(model.historyPast).toHaveLength(1);
     model = undo(model).model;
     expect(model.draftProject?.layers[0]?.name).toBe(
-      "Label layer",
+      "Power plants",
     );
     model = redo(model).model;
     expect(model.draftProject?.layers[0]?.name).toBe(
-      "Capitals",
+      "Plants",
     );
   });
-
-  it("toggles individual label rule in draft", () => {
-    let model = created();
-    model = toggleLabelRule(
+  it("keeps settings independent across dataset layers", () => {
+    let model = createdWithLayer();
+    const secondPayload: DatasetLayerPayload = {
+      ...datasetPayload,
+      source: {
+        ...datasetPayload.source,
+        catalogEntryId: "earthquakes",
+        title: "Earthquakes",
+        provider: "Other",
+        representedRowCount: 3,
+        totalRowCount: 3,
+      },
+      fields: ["magnitude"],
+      points: [0, 1, 2].map((index) => ({
+        longitude: index,
+        latitude: index,
+        row: { magnitude: index + 4 },
+      })),
+      presentation: {
+        ...defaultDatasetLayerPresentation(["magnitude"]),
+        color: "#00d4ff",
+        clusteringEnabled: true,
+        clusterMethod: "elbow",
+        clusterCountOverride: 2,
+        clusterVisualScale: 1.5,
+      },
+    };
+    model = addDatasetLayer(
       model,
-      "labels-1",
-      "country:fra",
-      "rule-1",
+      "dataset-2",
+      "Earthquakes",
+      secondPayload,
     ).model;
-    expect(
-      (
-        model.draftProject?.layers[0]?.payload as {
-          rules: unknown[];
-        }
-      ).rules,
-    ).toHaveLength(1);
-    model = toggleLabelRule(
+    expect(model.selectedLayerId).toBe("dataset-2");
+    model = selectLayer(model, "dataset-1").model;
+    model = setDatasetLayerColor(
       model,
-      "labels-1",
-      "country:fra",
-      "rule-2",
+      "dataset-1",
+      "#123abc",
     ).model;
-    expect(
-      (
-        model.draftProject?.layers[0]?.payload as {
-          rules: unknown[];
-        }
-      ).rules,
-    ).toHaveLength(0);
+    model = setDatasetLayerTooltipsEnabled(
+      model,
+      "dataset-1",
+      true,
+    ).model;
+    model = setLayerVisible(model, "dataset-1", false).model;
+    model = setLayerOpacity(model, "dataset-1", 0.4).model;
+    const layers = model.draftProject?.layers ?? [];
+    const first = layers.find((layer) => layer.id === "dataset-1");
+    const second = layers.find((layer) => layer.id === "dataset-2");
+    expect(model.selectedLayerId).toBe("dataset-1");
+    expect(first).toMatchObject({ visible: false, opacity: 0.4 });
+    expect(first?.payload).toMatchObject({
+      source: { catalogEntryId: "power-plants" },
+      presentation: {
+        color: "#123abc",
+        tooltipsEnabled: true,
+        clusteringEnabled: false,
+      },
+    });
+    expect(second).toMatchObject({ visible: true, opacity: 1 });
+    expect(second?.payload).toMatchObject({
+      source: {
+        catalogEntryId: "earthquakes",
+        provider: "Other",
+      },
+      fields: ["magnitude"],
+      presentation: {
+        color: "#00d4ff",
+        tooltipsEnabled: false,
+        clusteringEnabled: true,
+        clusterMethod: "elbow",
+        clusterCountOverride: 2,
+        clusterVisualScale: 1.5,
+      },
+    });
   });
 
   it("blocks activation with draft and exits preview on delete", () => {
-    let model = created();
+    let model = createdWithLayer();
     model = setPreviewMode(model, true).model;
     expect(model.previewMode).toBe(true);
-    model = addLabelRule(model, "labels-1", {
-      id: "hide-places",
-      action: "hide",
-      selector: { kind: "category", category: "place" },
-    }).model;
+    model = renameLayer(model, "dataset-1", "Plants").model;
     const blocked = requestActivateProject(
       model,
       "project-2",
     );
     expect(blocked.model.prompt).toBe("save-or-discard");
     expect(blocked.effects).toEqual([]);
-    model = deleteLayer(model, "labels-1").model;
+    model = deleteLayer(model, "dataset-1").model;
     expect(model.selectedLayerId).toBeNull();
     expect(model.previewMode).toBe(false);
     expect(model.draftProject?.layers).toEqual([]);
   });
 
   it("persists before save swap and keeps draft on failure", () => {
-    let model = created();
-    model = renameLayer(model, "labels-1", "Capitals").model;
+    let model = createdWithLayer();
+    model = renameLayer(model, "dataset-1", "Plants").model;
     const requested = requestSaveDraft(model, now);
     expect(requested.effects[0]?.type).toBe("store-project");
     expect(requested.model.activeProject?.layers[0]?.name).toBe(
-      "Label layer",
+      "Power plants",
     );
     const failed = draftPersistFailed(
       requested.model,
       "quota",
     ).model;
     expect(failed.draftProject?.layers[0]?.name).toBe(
-      "Capitals",
+      "Plants",
     );
     expect(failed.activeProject?.layers[0]?.name).toBe(
-      "Label layer",
+      "Power plants",
     );
     const saved = draftPersisted(requested.model).model;
     expect(saved.activeProject?.layers[0]?.name).toBe(
-      "Capitals",
+      "Plants",
     );
     expect(saved.draftProject).toBeNull();
     expect(saved.historyPast).toEqual([]);
   });
 
   it("discards draft by dropping the branch", () => {
-    let model = created();
-    model = renameLayer(model, "labels-1", "Capitals").model;
+    let model = createdWithLayer();
+    model = renameLayer(model, "dataset-1", "Plants").model;
     model = discardDraft(model).model;
     expect(model.draftProject).toBeNull();
     expect(model.activeProject?.layers[0]?.name).toBe(
-      "Label layer",
+      "Power plants",
     );
   });
 
@@ -172,13 +254,13 @@ describe("designer controller", () => {
         id: "old",
         name: "Old",
         updatedAt: "2026-12-27T00:00:00.000Z",
-        schemaVersion: 1,
+        schemaVersion: 2,
       },
       {
         id: "new",
         name: "New",
         updatedAt: now,
-        schemaVersion: 1,
+        schemaVersion: 2,
         sourceProjectId: "old",
       },
     ]).model;

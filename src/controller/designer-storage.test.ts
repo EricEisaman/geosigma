@@ -7,7 +7,7 @@ import {
 } from "./designer-storage";
 
 const project: LayerProject = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   id: "project-1",
   name: "Design",
   createdAt: "2026-12-28T00:00:00.000Z",

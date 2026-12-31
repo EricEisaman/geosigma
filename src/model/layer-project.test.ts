@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  presentationForRestoredDatasetLayer,
   previewDesignLayer,
+  sharedProjectRestoreFromParams,
+  shareParamsForProject,
   validateLayerProject,
   visibleDesignLayers,
   type LayerProject,
 } from "./layer-project";
 
 const project: LayerProject = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   id: "project-1",
   name: "Design",
   createdAt: "2026-12-28T00:00:00.000Z",
@@ -15,12 +18,12 @@ const project: LayerProject = {
   baseMap: { kind: "osm", style: "voyager" },
   layers: [
     {
-      id: "labels-1",
-      name: "Labels",
-      kind: "labels",
+      id: "notes-1",
+      name: "Notes",
+      kind: "notes-plugin",
       visible: true,
       opacity: 1,
-      payload: { rules: [] },
+      payload: { text: "Hello" },
     },
     {
       id: "future-1",
@@ -47,12 +50,13 @@ describe("layer project schema", () => {
     }
   });
 
-  it("rejects newer schema versions", () => {
-    const result = validateLayerProject({
-      ...project,
-      schemaVersion: 2,
-    });
-    expect(result.ok).toBe(false);
+  it("rejects legacy and newer schema versions", () => {
+    expect(
+      validateLayerProject({ ...project, schemaVersion: 1 }).ok,
+    ).toBe(false);
+    expect(
+      validateLayerProject({ ...project, schemaVersion: 3 }).ok,
+    ).toBe(false);
   });
 
   it("warns and preserves unknown OSM style", () => {
@@ -69,13 +73,180 @@ describe("layer project schema", () => {
     }
   });
 
+  it("drops legacy label layers and keeps basemap labels", () => {
+    const legacyLayer = {
+      id: "labels-1",
+      name: "Labels",
+      kind: "labels",
+      visible: true,
+      opacity: 1,
+      payload: { rules: [] },
+    };
+    const legacyProject: LayerProject = {
+      ...project,
+      baseMap: { kind: "osm", style: "voyager-nolabels" },
+      layers: [legacyLayer, ...project.layers],
+    };
+    const result = validateLayerProject(legacyProject);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.warnings).toEqual([]);
+      expect(result.project.baseMap.style).toBe("voyager");
+      expect(
+        result.project.layers.map((layer) => layer.id),
+      ).toEqual(["notes-1", "future-1"]);
+    }
+    const params = shareParamsForProject(legacyProject);
+    expect(params.get("layerCount")).toBe("2");
+    expect(
+      sharedProjectRestoreFromParams(params)?.project.layers.map(
+        (layer) => layer.id,
+      ),
+    ).toEqual(["notes-1", "future-1"]);
+  });
+
   it("resolves visible and preview layers", () => {
     expect(
       visibleDesignLayers(project).map((layer) => layer.id),
-    ).toEqual(["labels-1"]);
+    ).toEqual(["notes-1"]);
     expect(previewDesignLayer(project, "future-1")?.id).toBe(
       "future-1",
     );
     expect(previewDesignLayer(project, null)).toBeNull();
+  });
+
+  it("roundtrips schema metadata as share params", () => {
+    const params = shareParamsForProject(project);
+    expect(params.get("schemaVersion")).toBe("2");
+    expect(params.get("projectId")).toBe("project-1");
+    expect(params.get("projectName")).toBe("Design");
+    expect(params.get("baseMapStyle")).toBe("voyager");
+    expect(params.get("layerCount")).toBe("2");
+    expect(sharedProjectRestoreFromParams(params)).toEqual({
+      project,
+      datasetLayers: [],
+    });
+  });
+
+  it("decodes dataset share layers as placeholders", () => {
+    const presentation = {
+      color: "#123abc",
+      tooltipsEnabled: false,
+      tooltipFields: ["name", "country"],
+      clusteringEnabled: true,
+      clusterMethod: "elbow" as const,
+      automaticClusterCount: 2,
+      clusterCountOverride: 3,
+      clusterVisualScale: 1.5,
+    };
+    const datasetProject: LayerProject = {
+      ...project,
+      layers: [
+        {
+          id: "dataset-1",
+          name: "Plants",
+          kind: "dataset-catalog",
+          visible: true,
+          opacity: 0.8,
+          payload: {
+            source: {
+              catalogEntryId: "plants",
+              title: "Plants",
+              provider: "Provider",
+              exploration: {
+                filters: [
+                  {
+                    field: "country",
+                    operator: "exact",
+                    value: "US",
+                  },
+                ],
+                facetFields: ["country"],
+                sort: null,
+                pageCursor: "cursor",
+              },
+              representedRowCount: 3,
+              totalRowCount: 10,
+              fetchedAt: "2026-12-28T00:00:00.000Z",
+            },
+            fields: [
+              "name",
+              "country",
+              "latitude",
+              "longitude",
+            ],
+            points: [0, 1, 2].map((index) => ({
+              longitude: index,
+              latitude: index,
+              row: {
+                name: "Plant " + String(index),
+                country: "US",
+                latitude: index,
+                longitude: index,
+              },
+            })),
+            presentation,
+          },
+        },
+      ],
+    };
+    const restored = sharedProjectRestoreFromParams(
+      shareParamsForProject(datasetProject),
+    );
+    expect(restored?.datasetLayers).toEqual([
+      {
+        layerId: "dataset-1",
+        pointCount: 3,
+        presentation,
+      },
+    ]);
+    expect(restored?.project.layers[0]?.payload).toMatchObject({
+      points: [],
+      presentation: {
+        clusteringEnabled: false,
+        automaticClusterCount: 1,
+        clusterCountOverride: 1,
+      },
+    });
+  });
+
+  it("adjusts restored dataset presentation", () => {
+    const presentation = {
+      color: "#123abc",
+      tooltipsEnabled: true,
+      tooltipFields: ["name", "country", "name"],
+      clusteringEnabled: true,
+      clusterMethod: "silhouette" as const,
+      automaticClusterCount: 4,
+      clusterCountOverride: 3,
+      clusterVisualScale: 1.25,
+    };
+    expect(
+      presentationForRestoredDatasetLayer(
+        presentation,
+        ["name", "latitude"],
+        2,
+      ),
+    ).toEqual({
+      ...presentation,
+      tooltipFields: ["name"],
+      tooltipsEnabled: false,
+      clusteringEnabled: true,
+      automaticClusterCount: 2,
+      clusterCountOverride: 2,
+    });
+    expect(
+      presentationForRestoredDatasetLayer(
+        presentation,
+        ["name", "latitude"],
+        0,
+      ),
+    ).toMatchObject({
+      tooltipFields: ["name"],
+      tooltipsEnabled: true,
+      clusteringEnabled: false,
+      automaticClusterCount: 1,
+      clusterCountOverride: 1,
+    });
   });
 });

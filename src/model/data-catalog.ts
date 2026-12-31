@@ -19,12 +19,16 @@ export type CatalogCategory =
 export type CatalogAccessKind =
   | "datasette-api"
   | "static-url"
+  | "json-api"
+  | "stac-api"
   | "repository-api";
 
 export type CatalogFormat =
   | "datasette-json-rows"
   | "geojson"
-  | "csv";
+  | "csv"
+  | "json"
+  | "stac-json";
 
 export type CatalogGeometryKind =
   | "point"
@@ -42,7 +46,9 @@ export type LicenseFamily =
   | "CC-BY-SA"
   | "ODbL"
   | "MIT"
-  | "Apache-2.0";
+  | "Apache-2.0"
+  | "custom"
+  | "mixed";
 
 export type CatalogLicense = {
   readonly family: LicenseFamily;
@@ -90,6 +96,16 @@ export type DatasetteQueryTemplate = {
   readonly pageSize: number;
 };
 
+export type CatalogQueryParameter = {
+  readonly name: string;
+  readonly value: string;
+};
+
+export type CatalogFieldPath = {
+  readonly field: string;
+  readonly path: string;
+};
+
 export type CatalogSource =
   | {
       readonly kind: "datasette";
@@ -100,6 +116,34 @@ export type CatalogSource =
   | {
       readonly kind: "static-url";
       readonly assetUrl: string;
+    }
+  | {
+      readonly kind: "json-api";
+      readonly adapter: "geojson-features";
+      readonly endpoint: string;
+      readonly geometrySelection: "valid-points";
+      readonly fieldPaths?: readonly CatalogFieldPath[];
+    }
+  | {
+      readonly kind: "json-api";
+      readonly adapter: "paginated-rows";
+      readonly endpoint: string;
+      readonly query: readonly CatalogQueryParameter[];
+      readonly resultsPath: string;
+      readonly countPath: string;
+      readonly pageSize: number;
+      readonly limitParameter: string;
+      readonly offsetParameter: string;
+      readonly fieldPaths?: readonly CatalogFieldPath[];
+    }
+  | {
+      readonly kind: "stac";
+      readonly catalogUrl: string;
+      readonly collectionUrl: string;
+      readonly assetKey: string;
+      readonly maxDocuments: number;
+      readonly maxDepth: number;
+      readonly concurrency: number;
     }
   | {
       readonly kind: "repository";
@@ -156,6 +200,7 @@ export type CatalogEntry = {
   readonly snapshotPolicy: SnapshotPolicy;
   readonly declaredRowCount: number | null;
   readonly declaredExtent: DeclaredExtent | null;
+  readonly suggestedFacetFields?: readonly string[];
 };
 
 export type CatalogEntryValidation =
@@ -181,6 +226,8 @@ const categories: readonly CatalogCategory[] = [
 const accessKinds: readonly CatalogAccessKind[] = [
   "datasette-api",
   "static-url",
+  "json-api",
+  "stac-api",
   "repository-api",
 ];
 
@@ -188,6 +235,8 @@ const formats: readonly CatalogFormat[] = [
   "datasette-json-rows",
   "geojson",
   "csv",
+  "json",
+  "stac-json",
 ];
 
 const geometryKinds: readonly CatalogGeometryKind[] = [
@@ -208,6 +257,8 @@ const licenseFamilies: readonly LicenseFamily[] = [
   "ODbL",
   "MIT",
   "Apache-2.0",
+  "custom",
+  "mixed",
 ];
 
 const schemaFieldTypes: readonly SchemaFieldType[] = [
@@ -368,22 +419,25 @@ function validateLicense(
       "license.shareAlike does not match license.family",
     );
   }
-  if (family === "public-domain") {
+  if (
+    family === "public-domain" ||
+    family === "custom" ||
+    family === "mixed"
+  ) {
     if (spdxId !== null) {
-      errors.push(
-        "public-domain license.spdxId must be null",
-      );
+      errors.push(family + " license.spdxId must be null");
     }
     if (typeof explicitStatement !== "string") {
       errors.push(
-        "public-domain license requires explicitStatement",
+        family + " license requires explicitStatement",
       );
     }
     return;
   }
   if (explicitStatement !== undefined) {
     errors.push(
-      "license.explicitStatement is public-domain only",
+      "license.explicitStatement is public-domain, " +
+        "custom, or mixed only",
     );
   }
   if (typeof spdxId !== "string") {
@@ -391,7 +445,10 @@ function validateLicense(
     return;
   }
   const spdxPatterns: Record<
-    Exclude<LicenseFamily, "public-domain">,
+    Exclude<
+      LicenseFamily,
+      "public-domain" | "custom" | "mixed"
+    >,
     RegExp
   > = {
     CC0: /^CC0-1\.0$/,
@@ -574,7 +631,13 @@ function validateSource(
   }
   const kind = readEnum(
     value.kind,
-    ["datasette", "static-url", "repository"],
+    [
+      "datasette",
+      "static-url",
+      "json-api",
+      "stac",
+      "repository",
+    ],
     "source.kind",
     errors,
   );
@@ -584,9 +647,13 @@ function validateSource(
       ? "datasette"
       : accessKind === "static-url"
         ? "static-url"
-        : accessKind === "repository-api"
-          ? "repository"
-          : null;
+        : accessKind === "json-api"
+          ? "json-api"
+          : accessKind === "stac-api"
+            ? "stac"
+            : accessKind === "repository-api"
+              ? "repository"
+              : null;
   if (expectedKind !== null && kind !== expectedKind) {
     errors.push("source.kind does not match accessKind");
   }
@@ -598,6 +665,266 @@ function validateSource(
       errors,
     );
     readHttpsUrl(value, "assetUrl", "source.assetUrl", errors);
+    return;
+  }
+  if (kind === "json-api") {
+    const adapter = readEnum(
+      value.adapter,
+      ["geojson-features", "paginated-rows"],
+      "source.adapter",
+      errors,
+    );
+    const validateFieldPaths = (): void => {
+      if (value.fieldPaths === undefined) return;
+      if (!Array.isArray(value.fieldPaths)) {
+        errors.push("source.fieldPaths must be an array");
+        return;
+      }
+      const schemaNames = new Set(
+        schema.map((field) => field.name),
+      );
+      const seen = new Set<string>();
+      value.fieldPaths.forEach((item, index) => {
+        const label =
+          "source.fieldPaths[" + String(index) + "]";
+        if (!isRecord(item)) {
+          errors.push(label + " must be an object");
+          return;
+        }
+        hasOnlyKeys(item, ["field", "path"], label, errors);
+        const field = readString(
+          item,
+          "field",
+          label + ".field",
+          errors,
+        );
+        const fieldPath = readString(
+          item,
+          "path",
+          label + ".path",
+          errors,
+        );
+        if (field !== null) {
+          if (!schemaNames.has(field)) {
+            errors.push(
+              label +
+                ".field is absent from schema: " +
+                field,
+            );
+          }
+          if (seen.has(field)) {
+            errors.push(
+              label + ".field is duplicated: " + field,
+            );
+          }
+          seen.add(field);
+        }
+        if (
+          fieldPath !== null &&
+          !/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(
+            fieldPath,
+          )
+        ) {
+          errors.push(label + ".path must be a dot path");
+        }
+      });
+    };
+    if (adapter === "geojson-features") {
+      hasOnlyKeys(
+        value,
+        [
+          "kind",
+          "adapter",
+          "endpoint",
+          "geometrySelection",
+          "fieldPaths",
+        ],
+        "source",
+        errors,
+      );
+      readHttpsUrl(value, "endpoint", "source.endpoint", errors);
+      readEnum(
+        value.geometrySelection,
+        ["valid-points"],
+        "source.geometrySelection",
+        errors,
+      );
+      validateFieldPaths();
+      return;
+    }
+    if (adapter === "paginated-rows") {
+      hasOnlyKeys(
+        value,
+        [
+          "kind",
+          "adapter",
+          "endpoint",
+          "query",
+          "resultsPath",
+          "countPath",
+          "pageSize",
+          "limitParameter",
+          "offsetParameter",
+          "fieldPaths",
+        ],
+        "source",
+        errors,
+      );
+      readHttpsUrl(value, "endpoint", "source.endpoint", errors);
+      if (
+        !Array.isArray(value.query) ||
+        value.query.length === 0
+      ) {
+        errors.push(
+          "source.query must be a non-empty array",
+        );
+      } else {
+        value.query.forEach((item, index) => {
+          const label =
+            "source.query[" + String(index) + "]";
+          if (!isRecord(item)) {
+            errors.push(label + " must be an object");
+            return;
+          }
+          hasOnlyKeys(
+            item,
+            ["name", "value"],
+            label,
+            errors,
+          );
+          const name = readString(
+            item,
+            "name",
+            label + ".name",
+            errors,
+          );
+          readString(item, "value", label + ".value", errors);
+          if (
+            name !== null &&
+            !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)
+          ) {
+            errors.push(
+              label + ".name must be a parameter name",
+            );
+          }
+        });
+      }
+      for (const key of ["resultsPath", "countPath"]) {
+        const dotPath = readString(
+          value,
+          key,
+          "source." + key,
+          errors,
+        );
+        if (
+          dotPath !== null &&
+          !/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(
+            dotPath,
+          )
+        ) {
+          errors.push("source." + key + " must be a dot path");
+        }
+      }
+      const pageSize = readPositiveInteger(
+        value.pageSize,
+        "source.pageSize",
+        errors,
+      );
+      if (pageSize !== null && pageSize > 1000) {
+        errors.push("source.pageSize must not exceed 1000");
+      }
+      const limitParameter = readString(
+        value,
+        "limitParameter",
+        "source.limitParameter",
+        errors,
+      );
+      const offsetParameter = readString(
+        value,
+        "offsetParameter",
+        "source.offsetParameter",
+        errors,
+      );
+      for (const [label, parameter] of [
+        ["limitParameter", limitParameter],
+        ["offsetParameter", offsetParameter],
+      ] as const) {
+        if (
+          parameter !== null &&
+          !/^[A-Za-z][A-Za-z0-9_-]*$/.test(parameter)
+        ) {
+          errors.push(
+            "source." + label + " must be a parameter name",
+          );
+        }
+      }
+      if (
+        limitParameter !== null &&
+        limitParameter === offsetParameter
+      ) {
+        errors.push(
+          "source limit and offset parameters must differ",
+        );
+      }
+      validateFieldPaths();
+      return;
+    }
+    return;
+  }
+  if (kind === "stac") {
+    hasOnlyKeys(
+      value,
+      [
+        "kind",
+        "catalogUrl",
+        "collectionUrl",
+        "assetKey",
+        "maxDocuments",
+        "maxDepth",
+        "concurrency",
+      ],
+      "source",
+      errors,
+    );
+    readHttpsUrl(
+      value,
+      "catalogUrl",
+      "source.catalogUrl",
+      errors,
+    );
+    readHttpsUrl(
+      value,
+      "collectionUrl",
+      "source.collectionUrl",
+      errors,
+    );
+    readString(value, "assetKey", "source.assetKey", errors);
+    const maxDocuments = readPositiveInteger(
+      value.maxDocuments,
+      "source.maxDocuments",
+      errors,
+    );
+    if (maxDocuments !== null && maxDocuments > 2000) {
+      errors.push(
+        "source.maxDocuments must not exceed 2000",
+      );
+    }
+    const maxDepth = readPositiveInteger(
+      value.maxDepth,
+      "source.maxDepth",
+      errors,
+    );
+    if (maxDepth !== null && maxDepth > 8) {
+      errors.push("source.maxDepth must not exceed 8");
+    }
+    const concurrency = readPositiveInteger(
+      value.concurrency,
+      "source.concurrency",
+      errors,
+    );
+    if (concurrency !== null && concurrency > 32) {
+      errors.push("source.concurrency must not exceed 32");
+    }
     return;
   }
   if (kind === "repository") {
@@ -865,6 +1192,54 @@ function validateDeclaredExtent(
   }
 }
 
+function validateSuggestedFacetFields(
+  value: unknown,
+  schema: readonly SchemaField[],
+  errors: string[],
+): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length === 0) {
+    errors.push(
+      "suggestedFacetFields must be a non-empty array",
+    );
+    return;
+  }
+  const seen = new Set<string>();
+  value.forEach((item) => {
+    if (typeof item !== "string" || item.trim() === "") {
+      errors.push(
+        "suggestedFacetFields must contain field names",
+      );
+      return;
+    }
+    if (seen.has(item)) {
+      errors.push(
+        "suggestedFacetFields has duplicate field " + item,
+      );
+      return;
+    }
+    seen.add(item);
+    const field = schema.find(
+      (candidate) => candidate.name === item,
+    );
+    if (field === undefined) {
+      errors.push(
+        "suggestedFacetFields field is absent from schema: " +
+          item,
+      );
+    } else if (
+      field.type !== "string" &&
+      field.type !== "boolean" &&
+      field.type !== "integer"
+    ) {
+      errors.push(
+        "suggestedFacetFields field is not categorical: " +
+          item,
+      );
+    }
+  });
+}
+
 export function validateCatalogEntry(
   value: unknown,
 ): CatalogEntryValidation {
@@ -900,6 +1275,7 @@ export function validateCatalogEntry(
       "snapshotPolicy",
       "declaredRowCount",
       "declaredExtent",
+      "suggestedFacetFields",
     ],
     "Catalog Entry",
     errors,
@@ -983,6 +1359,43 @@ export function validateCatalogEntry(
       "datasette-json-rows format requires datasette-api",
     );
   }
+  if (
+    accessKind === "static-url" &&
+    format !== null &&
+    format !== "csv" &&
+    format !== "geojson"
+  ) {
+    errors.push("static-url format must be csv or geojson");
+  }
+  if (
+    accessKind === "json-api" &&
+    format !== null &&
+    format !== "geojson" &&
+    format !== "json"
+  ) {
+    errors.push("json-api format must be geojson or json");
+  }
+  if (
+    accessKind === "stac-api" &&
+    format !== null &&
+    format !== "stac-json"
+  ) {
+    errors.push("stac-api format must be stac-json");
+  }
+  if (
+    accessKind !== null &&
+    accessKind !== "stac-api" &&
+    format === "stac-json"
+  ) {
+    errors.push("stac-json format requires stac-api");
+  }
+  if (
+    accessKind !== null &&
+    accessKind !== "json-api" &&
+    format === "json"
+  ) {
+    errors.push("json format requires json-api");
+  }
   validateLicense(value.license, errors);
   const schema = validateSchema(value.schema, errors);
   validateGeometryField(
@@ -1038,6 +1451,11 @@ export function validateCatalogEntry(
     errors.push("declaredRowCount exceeds snapshotPolicy.maxRows");
   }
   validateDeclaredExtent(value.declaredExtent, errors);
+  validateSuggestedFacetFields(
+    value.suggestedFacetFields,
+    schema,
+    errors,
+  );
 
   if (errors.length > 0) {
     return { ok: false, errors };
@@ -1205,8 +1623,926 @@ export const globalPowerPlantsCatalogEntry: CatalogEntry = {
     maxLongitude: 179.3887,
     maxLatitude: 71.292,
   },
+  suggestedFacetFields: [
+    "country",
+    "country_long",
+    "primary_fuel",
+    "owner",
+    "source",
+  ],
+};
+
+export const ourAirportsCatalogEntry: CatalogEntry = {
+  schemaVersion: 1,
+  manifestRevision: 1,
+  catalogEntryId: "ourairports/airports",
+  title: "OurAirports Airports",
+  category: "industrial",
+  accessKind: "static-url",
+  format: "csv",
+  geometryKind: "point",
+  provider: "OurAirports",
+  creators: ["David Megginson", "OurAirports contributors"],
+  homepage: "https://ourairports.com/data/",
+  license: {
+    family: "public-domain",
+    spdxId: null,
+    name: "Public Domain",
+    url: "https://ourairports.com/data/",
+    shareAlike: false,
+    explicitStatement:
+      "OurAirports states that its data is released " +
+      "into the public domain.",
+  },
+  attribution:
+    "OurAirports airports by David Megginson and " +
+    "OurAirports contributors. Public domain. " +
+    "https://ourairports.com/data/",
+  termsUrl: "https://ourairports.com/data/",
+  source: {
+    kind: "static-url",
+    assetUrl:
+      "https://davidmegginson.github.io/" +
+      "ourairports-data/airports.csv",
+  },
+  schema: [
+    {
+      name: "id",
+      type: "integer",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "ident",
+      type: "string",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "type",
+      type: "string",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "name",
+      type: "string",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "latitude_deg",
+      type: "number",
+      nullable: false,
+      unit: "deg",
+    },
+    {
+      name: "longitude_deg",
+      type: "number",
+      nullable: false,
+      unit: "deg",
+    },
+    {
+      name: "elevation_ft",
+      type: "integer",
+      nullable: true,
+      unit: "ft",
+    },
+    {
+      name: "continent",
+      type: "string",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "iso_country",
+      type: "string",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "iso_region",
+      type: "string",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "municipality",
+      type: "string",
+      nullable: true,
+      unit: null,
+    },
+    {
+      name: "scheduled_service",
+      type: "string",
+      nullable: false,
+      unit: null,
+    },
+    {
+      name: "icao_code",
+      type: "string",
+      nullable: true,
+      unit: null,
+    },
+    {
+      name: "iata_code",
+      type: "string",
+      nullable: true,
+      unit: null,
+    },
+    {
+      name: "gps_code",
+      type: "string",
+      nullable: true,
+      unit: null,
+    },
+    {
+      name: "local_code",
+      type: "string",
+      nullable: true,
+      unit: null,
+    },
+  ],
+  geometryField: {
+    kind: "latitude-longitude",
+    latitudeField: "latitude_deg",
+    longitudeField: "longitude_deg",
+  },
+  timeField: null,
+  updateCadence: "daily",
+  snapshotPolicy: {
+    maxFetchedBytes: alphaPinCaps.maxFetchedBytes,
+    maxRows: alphaPinCaps.maxRows,
+    previewRows: alphaPinCaps.previewRows,
+    previewSamplePoints: alphaPinCaps.previewSamplePoints,
+  },
+  declaredRowCount: 86623,
+  declaredExtent: {
+    minLongitude: -179.876999,
+    minLatitude: -90,
+    maxLongitude: 179.9757,
+    maxLatitude: 90,
+  },
+  suggestedFacetFields: [
+    "type",
+    "continent",
+    "iso_country",
+    "scheduled_service",
+  ],
+};
+
+export const naturalEarthPopulatedPlacesCatalogEntry: CatalogEntry =
+  {
+    schemaVersion: 1,
+    manifestRevision: 1,
+    catalogEntryId: "natural-earth/populated-places",
+    title: "Natural Earth Populated Places",
+    category: "other",
+    accessKind: "static-url",
+    format: "geojson",
+    geometryKind: "point",
+    provider: "Natural Earth",
+    creators: ["Natural Earth"],
+    homepage:
+      "https://www.naturalearthdata.com/downloads/" +
+      "10m-cultural-vectors/10m-populated-places/",
+    license: {
+      family: "public-domain",
+      spdxId: null,
+      name: "Public Domain",
+      url: "https://www.naturalearthdata.com/about/terms-of-use/",
+      shareAlike: false,
+      explicitStatement:
+        "Natural Earth states that all versions of its " +
+        "raster and vector map data are in the public domain.",
+    },
+    attribution:
+      "Natural Earth populated places by Natural Earth. " +
+      "Public domain. " +
+      "https://www.naturalearthdata.com/about/terms-of-use/",
+    termsUrl:
+      "https://www.naturalearthdata.com/about/terms-of-use/",
+    source: {
+      kind: "static-url",
+      assetUrl:
+        "https://raw.githubusercontent.com/nvkelso/" +
+        "natural-earth-vector/master/geojson/" +
+        "ne_10m_populated_places_simple.geojson",
+    },
+    schema: [
+      {
+        name: "ne_id",
+        type: "integer",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "name",
+        type: "string",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "nameascii",
+        type: "string",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "adm0name",
+        type: "string",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "adm0_a3",
+        type: "string",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "adm1name",
+        type: "string",
+        nullable: true,
+        unit: null,
+      },
+      {
+        name: "iso_a2",
+        type: "string",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "featurecla",
+        type: "string",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "scalerank",
+        type: "integer",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "labelrank",
+        type: "integer",
+        nullable: true,
+        unit: null,
+      },
+      {
+        name: "pop_max",
+        type: "integer",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "megacity",
+        type: "integer",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "worldcity",
+        type: "integer",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "adm0cap",
+        type: "integer",
+        nullable: false,
+        unit: null,
+      },
+      {
+        name: "geometry",
+        type: "geometry",
+        nullable: false,
+        unit: null,
+      },
+    ],
+    geometryField: {
+      kind: "geojson-geometry",
+      field: "geometry",
+    },
+    timeField: null,
+    updateCadence: "manual",
+    snapshotPolicy: {
+      maxFetchedBytes: alphaPinCaps.maxFetchedBytes,
+      maxRows: alphaPinCaps.maxRows,
+      previewRows: alphaPinCaps.previewRows,
+      previewSamplePoints: alphaPinCaps.previewSamplePoints,
+    },
+    declaredRowCount: 7342,
+    declaredExtent: {
+      minLongitude: -179.589979,
+      minLatitude: -90,
+      maxLongitude: 179.383304,
+      maxLatitude: 82.483323,
+    },
+    suggestedFacetFields: [
+      "adm0name",
+      "adm0_a3",
+      "featurecla",
+      "scalerank",
+    ],
+  };
+
+
+const alphaSnapshotPolicy: SnapshotPolicy = {
+  maxFetchedBytes: alphaPinCaps.maxFetchedBytes,
+  maxRows: alphaPinCaps.maxRows,
+  previewRows: alphaPinCaps.previewRows,
+  previewSamplePoints: alphaPinCaps.previewSamplePoints,
+};
+
+function catalogField(
+  name: string,
+  type: SchemaFieldType,
+  nullable = false,
+  unit: string | null = null,
+): SchemaField {
+  return { name, type, nullable, unit };
+}
+
+function publicDomainLicense(
+  url: string,
+  explicitStatement: string,
+): CatalogLicense {
+  return {
+    family: "public-domain",
+    spdxId: null,
+    name: "Public Domain",
+    url,
+    shareAlike: false,
+    explicitStatement,
+  };
+}
+
+const ourAirportsLicense = publicDomainLicense(
+  "https://ourairports.com/data/",
+  "OurAirports states that its data is released " +
+    "into the public domain.",
+);
+
+const naturalEarthLicense = publicDomainLicense(
+  "https://www.naturalearthdata.com/about/terms-of-use/",
+  "Natural Earth states that all versions of its " +
+    "raster and vector map data are in the public domain.",
+);
+
+export const ourAirportsNavaidsCatalogEntry: CatalogEntry = {
+  schemaVersion: 1,
+  manifestRevision: 1,
+  catalogEntryId: "ourairports/navaids",
+  title: "OurAirports Navaids",
+  category: "industrial",
+  accessKind: "static-url",
+  format: "csv",
+  geometryKind: "point",
+  provider: "OurAirports",
+  creators: ["David Megginson", "OurAirports contributors"],
+  homepage: "https://ourairports.com/data/",
+  license: ourAirportsLicense,
+  attribution:
+    "OurAirports navaids by David Megginson and " +
+    "OurAirports contributors. Public domain. " +
+    "https://ourairports.com/data/",
+  termsUrl: "https://ourairports.com/data/",
+  source: {
+    kind: "static-url",
+    assetUrl:
+      "https://davidmegginson.github.io/" +
+      "ourairports-data/navaids.csv",
+  },
+  schema: [
+    catalogField("id", "integer"),
+    catalogField("filename", "string"),
+    catalogField("ident", "string"),
+    catalogField("name", "string"),
+    catalogField("type", "string"),
+    catalogField("frequency_khz", "integer", false, "kHz"),
+    catalogField("latitude_deg", "number", false, "deg"),
+    catalogField("longitude_deg", "number", false, "deg"),
+    catalogField("elevation_ft", "integer", true, "ft"),
+    catalogField("iso_country", "string"),
+    catalogField("dme_frequency_khz", "integer", true, "kHz"),
+    catalogField("dme_channel", "string", true),
+    catalogField("dme_latitude_deg", "number", true, "deg"),
+    catalogField("dme_longitude_deg", "number", true, "deg"),
+    catalogField("dme_elevation_ft", "integer", true, "ft"),
+    catalogField("slaved_variation_deg", "number", true, "deg"),
+    catalogField("magnetic_variation_deg", "number", true, "deg"),
+    catalogField("usageType", "string", true),
+    catalogField("power", "string", true),
+    catalogField("associated_airport", "string", true),
+  ],
+  geometryField: {
+    kind: "latitude-longitude",
+    latitudeField: "latitude_deg",
+    longitudeField: "longitude_deg",
+  },
+  timeField: null,
+  updateCadence: "daily",
+  snapshotPolicy: alphaSnapshotPolicy,
+  declaredRowCount: 11008,
+  declaredExtent: {
+    minLongitude: -179.88099670410156,
+    minLatitude: -89.99520111083984,
+    maxLongitude: 179.31500244140625,
+    maxLatitude: 82.52580261230469,
+  },
+  suggestedFacetFields: [
+    "type",
+    "iso_country",
+    "usageType",
+    "power",
+  ],
+};
+
+export const naturalEarthPortsCatalogEntry: CatalogEntry = {
+  schemaVersion: 1,
+  manifestRevision: 1,
+  catalogEntryId: "natural-earth/ports",
+  title: "Natural Earth Ports",
+  category: "industrial",
+  accessKind: "static-url",
+  format: "geojson",
+  geometryKind: "point",
+  provider: "Natural Earth",
+  creators: ["Natural Earth"],
+  homepage:
+    "https://www.naturalearthdata.com/downloads/" +
+    "10m-cultural-vectors/ports/",
+  license: naturalEarthLicense,
+  attribution:
+    "Natural Earth ports by Natural Earth. Public domain. " +
+    "https://www.naturalearthdata.com/about/terms-of-use/",
+  termsUrl:
+    "https://www.naturalearthdata.com/about/terms-of-use/",
+  source: {
+    kind: "static-url",
+    assetUrl:
+      "https://raw.githubusercontent.com/nvkelso/" +
+      "natural-earth-vector/master/geojson/" +
+      "ne_10m_ports.geojson",
+  },
+  schema: [
+    catalogField("scalerank", "integer"),
+    catalogField("featurecla", "string"),
+    catalogField("name", "string"),
+    catalogField("website", "string", true),
+    catalogField("natlscale", "integer"),
+    catalogField("ne_id", "integer"),
+    catalogField("geometry", "geometry"),
+  ],
+  geometryField: {
+    kind: "geojson-geometry",
+    field: "geometry",
+  },
+  timeField: null,
+  updateCadence: "manual",
+  snapshotPolicy: alphaSnapshotPolicy,
+  declaredRowCount: 1081,
+  declaredExtent: {
+    minLongitude: -171.75795,
+    minLatitude: -54.809444,
+    maxLongitude: 179.309364,
+    maxLatitude: 78.226111,
+  },
+  suggestedFacetFields: [
+    "featurecla",
+    "scalerank",
+    "natlscale",
+  ],
+};
+
+export const naturalEarthElevationPointsCatalogEntry: CatalogEntry =
+  {
+    schemaVersion: 1,
+    manifestRevision: 1,
+    catalogEntryId: "natural-earth/elevation-points",
+    title: "Natural Earth Elevation Points",
+    category: "other",
+    accessKind: "static-url",
+    format: "geojson",
+    geometryKind: "point",
+    provider: "Natural Earth",
+    creators: ["Natural Earth"],
+    homepage:
+      "https://www.naturalearthdata.com/downloads/" +
+      "10m-physical-vectors/",
+    license: naturalEarthLicense,
+    attribution:
+      "Natural Earth elevation points by Natural Earth. " +
+      "Public domain. " +
+      "https://www.naturalearthdata.com/about/terms-of-use/",
+    termsUrl:
+      "https://www.naturalearthdata.com/about/terms-of-use/",
+    source: {
+      kind: "static-url",
+      assetUrl:
+        "https://raw.githubusercontent.com/nvkelso/" +
+        "natural-earth-vector/master/geojson/" +
+        "ne_10m_geography_regions_elevation_points.geojson",
+    },
+    schema: [
+      catalogField("scalerank", "integer"),
+      catalogField("featurecla", "string"),
+      catalogField("name", "string", true),
+      catalogField("elevation", "integer", false, "m"),
+      catalogField("comment", "string", true),
+      catalogField("name_alt", "string", true),
+      catalogField("lat_y", "number", false, "deg"),
+      catalogField("long_x", "number", false, "deg"),
+      catalogField("nation1", "string", true),
+      catalogField("nation2", "string", true),
+      catalogField("region", "string"),
+      catalogField("subregion", "string", true),
+      catalogField("min_zoom", "number"),
+      catalogField("wikidataid", "string", true),
+      catalogField("ne_id", "integer"),
+      catalogField("geometry", "geometry"),
+    ],
+    geometryField: {
+      kind: "geojson-geometry",
+      field: "geometry",
+    },
+    timeField: null,
+    updateCadence: "manual",
+    snapshotPolicy: alphaSnapshotPolicy,
+    declaredRowCount: 711,
+    declaredExtent: {
+      minLongitude: -178.155202,
+      minLatitude: -85.710016,
+      maxLongitude: 179.203625,
+      maxLatitude: 83.327403,
+    },
+    suggestedFacetFields: [
+      "featurecla",
+      "region",
+      "nation1",
+      "scalerank",
+    ],
+  };
+
+export const usgsEarthquakesCatalogEntry: CatalogEntry = {
+  schemaVersion: 1,
+  manifestRevision: 1,
+  catalogEntryId: "usgs/earthquakes-past-month",
+  title: "USGS Earthquakes Past Month",
+  category: "other",
+  accessKind: "static-url",
+  format: "csv",
+  geometryKind: "point",
+  provider: "USGS",
+  creators: ["U.S. Geological Survey"],
+  homepage:
+    "https://earthquake.usgs.gov/earthquakes/feed/" +
+    "v1.0/csv.php",
+  license: publicDomainLicense(
+    "https://www.usgs.gov/information-policies-and-" +
+      "instructions/copyrights-and-credits",
+    "USGS states that its information products are in " +
+      "the public domain unless otherwise noted; network " +
+      "and source fields are retained in each row.",
+  ),
+  attribution:
+    "USGS Earthquake Hazards Program earthquake feed, " +
+    "past month. Public domain. " +
+    "https://earthquake.usgs.gov/earthquakes/feed/v1.0/csv.php",
+  termsUrl:
+    "https://www.usgs.gov/information-policies-and-" +
+    "instructions/copyrights-and-credits",
+  source: {
+    kind: "static-url",
+    assetUrl:
+      "https://earthquake.usgs.gov/earthquakes/feed/" +
+      "v1.0/summary/all_month.csv",
+  },
+  schema: [
+    catalogField("time", "date"),
+    catalogField("latitude", "number", false, "deg"),
+    catalogField("longitude", "number", false, "deg"),
+    catalogField("depth", "number", true, "km"),
+    catalogField("mag", "number", true),
+    catalogField("magType", "string", true),
+    catalogField("nst", "integer", true),
+    catalogField("gap", "number", true, "deg"),
+    catalogField("dmin", "number", true, "deg"),
+    catalogField("rms", "number", true, "s"),
+    catalogField("net", "string"),
+    catalogField("id", "string"),
+    catalogField("updated", "date"),
+    catalogField("place", "string", true),
+    catalogField("type", "string"),
+    catalogField("horizontalError", "number", true, "km"),
+    catalogField("depthError", "number", true, "km"),
+    catalogField("magError", "number", true),
+    catalogField("magNst", "integer", true),
+    catalogField("status", "string"),
+    catalogField("locationSource", "string"),
+    catalogField("magSource", "string"),
+  ],
+  geometryField: {
+    kind: "latitude-longitude",
+    latitudeField: "latitude",
+    longitudeField: "longitude",
+  },
+  timeField: "time",
+  updateCadence: "daily",
+  snapshotPolicy: alphaSnapshotPolicy,
+  declaredRowCount: null,
+  declaredExtent: null,
+  suggestedFacetFields: ["type", "magType", "net", "status"],
+};
+
+export const nasaEonetCatalogEntry: CatalogEntry = {
+  schemaVersion: 1,
+  manifestRevision: 1,
+  catalogEntryId: "nasa-eonet/open-point-events",
+  title: "NASA EONET Open Point Events",
+  category: "other",
+  accessKind: "json-api",
+  format: "geojson",
+  geometryKind: "point",
+  provider: "NASA Earth Observatory",
+  creators: ["NASA Earth Observatory Natural Event Tracker"],
+  homepage: "https://eonet.gsfc.nasa.gov/",
+  license: {
+    family: "custom",
+    spdxId: null,
+    name: "NASA EONET Terms",
+    url: "https://eonet.gsfc.nasa.gov/what-is-eonet",
+    shareAlike: false,
+    explicitStatement:
+      "EONET metadata is provided for visualization and " +
+      "general information. Spatial and temporal extents " +
+      "may be approximations, and source identifiers are " +
+      "retained in each row.",
+  },
+  attribution:
+    "NASA Earth Observatory Natural Event Tracker open " +
+    "point events. Metadata may approximate spatial and " +
+    "temporal extent. https://eonet.gsfc.nasa.gov/what-is-eonet",
+  termsUrl: "https://eonet.gsfc.nasa.gov/what-is-eonet",
+  source: {
+    kind: "json-api",
+    adapter: "geojson-features",
+    endpoint:
+      "https://eonet.gsfc.nasa.gov/api/v3/events/geojson" +
+      "?status=open",
+    geometrySelection: "valid-points",
+    fieldPaths: [
+      {
+        field: "categoryId",
+        path: "properties.categories.0.id",
+      },
+      {
+        field: "categoryTitle",
+        path: "properties.categories.0.title",
+      },
+      {
+        field: "sourceId",
+        path: "properties.sources.0.id",
+      },
+    ],
+  },
+  schema: [
+    catalogField("id", "string"),
+    catalogField("title", "string"),
+    catalogField("description", "string", true),
+    catalogField("link", "string"),
+    catalogField("closed", "date", true),
+    catalogField("date", "date", true),
+    catalogField("magnitudeValue", "number", true),
+    catalogField("magnitudeUnit", "string", true),
+    catalogField("categoryId", "string", true),
+    catalogField("categoryTitle", "string", true),
+    catalogField("sourceId", "string", true),
+    catalogField("geometry", "geometry"),
+  ],
+  geometryField: {
+    kind: "geojson-geometry",
+    field: "geometry",
+  },
+  timeField: "date",
+  updateCadence: "daily",
+  snapshotPolicy: alphaSnapshotPolicy,
+  declaredRowCount: null,
+  declaredExtent: null,
+  suggestedFacetFields: [
+    "categoryId",
+    "categoryTitle",
+    "magnitudeUnit",
+    "sourceId",
+  ],
+};
+
+export const jaxaAw3d30CatalogEntry: CatalogEntry = {
+  schemaVersion: 1,
+  manifestRevision: 1,
+  catalogEntryId: "jaxa-aw3d30/level-2-cog-tiles",
+  title: "JAXA AW3D30 Level-2 COG Tiles",
+  category: "natural-resource",
+  accessKind: "stac-api",
+  format: "stac-json",
+  geometryKind: "point",
+  provider: "JAXA EORC",
+  creators: ["JAXA", "JAXA EORC", "JAXA EORC ALOS Group"],
+  homepage:
+    "https://www.eorc.jaxa.jp/ALOS/en/dataset/" +
+    "aw3d30/aw3d30_e.htm",
+  license: {
+    family: "custom",
+    spdxId: null,
+    name: "JAXA Earth Observation Data Policy",
+    url: "https://earth.jaxa.jp/policy/",
+    shareAlike: false,
+    explicitStatement:
+      "The STAC Collection declares a proprietary license " +
+      "and links to the JAXA Earth Observation Data Policy; " +
+      "use is subject to that policy.",
+  },
+  attribution:
+    "JAXA ALOS World 3D-30m (AW3D30) Digital Surface " +
+    "Model Level-2 COG tiles. Use subject to the JAXA " +
+    "Earth Observation Data Policy. " +
+    "https://earth.jaxa.jp/policy/",
+  termsUrl: "https://earth.jaxa.jp/policy/",
+  source: {
+    kind: "stac",
+    catalogUrl:
+      "https://s3.ap-northeast-1.wasabisys.com/je-pds/" +
+      "cog/v1/JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global/" +
+      "2021-02/2/catalog.json",
+    collectionUrl:
+      "https://s3.ap-northeast-1.wasabisys.com/je-pds/" +
+      "cog/v1/JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global/" +
+      "collection.json",
+    assetKey: "DSM",
+    maxDocuments: 600,
+    maxDepth: 3,
+    concurrency: 12,
+  },
+  schema: [
+    catalogField("id", "string"),
+    catalogField("title", "string"),
+    catalogField("collection", "string"),
+    catalogField("startDatetime", "date"),
+    catalogField("endDatetime", "date"),
+    catalogField("cogLevel", "integer"),
+    catalogField("west", "number", false, "deg"),
+    catalogField("south", "number", false, "deg"),
+    catalogField("east", "number", false, "deg"),
+    catalogField("north", "number", false, "deg"),
+    catalogField("centerLongitude", "number", false, "deg"),
+    catalogField("centerLatitude", "number", false, "deg"),
+    catalogField("assetKey", "string"),
+    catalogField("assetTitle", "string", true),
+    catalogField("assetType", "string", true),
+    catalogField("assetRoles", "string", true),
+    catalogField("assetHref", "string"),
+    catalogField("itemUrl", "string"),
+  ],
+  geometryField: {
+    kind: "latitude-longitude",
+    latitudeField: "centerLatitude",
+    longitudeField: "centerLongitude",
+  },
+  timeField: "startDatetime",
+  updateCadence: "manual",
+  snapshotPolicy: alphaSnapshotPolicy,
+  declaredRowCount: 472,
+  declaredExtent: {
+    minLongitude: -180,
+    minLatitude: -90,
+    maxLongitude: 180,
+    maxLatitude: 90,
+  },
+  suggestedFacetFields: [
+    "cogLevel",
+    "collection",
+    "assetKey",
+  ],
+};
+
+export const gbifBlueWhaleCatalogEntry: CatalogEntry = {
+  schemaVersion: 1,
+  manifestRevision: 1,
+  catalogEntryId: "gbif/blue-whale-occurrences-2024-2026",
+  title: "GBIF Blue Whale Occurrences 2024-2026",
+  category: "natural-resource",
+  accessKind: "json-api",
+  format: "json",
+  geometryKind: "point",
+  provider: "GBIF",
+  creators: ["GBIF dataset publishers"],
+  homepage:
+    "https://www.gbif.org/occurrence/search" +
+    "?scientificName=Balaenoptera+musculus" +
+    "&hasCoordinate=true",
+  license: {
+    family: "mixed",
+    spdxId: null,
+    name: "CC0 1.0 and CC BY 4.0 by record",
+    url: "https://www.gbif.org/terms/data-user",
+    shareAlike: false,
+    explicitStatement:
+      "The query is filtered to CC0 and CC BY records. " +
+      "Each row retains its license, rights holder, and " +
+      "dataset name, and GBIF citation guidelines apply.",
+  },
+  attribution:
+    "GBIF occurrence data for Balaenoptera musculus, " +
+    "2024-2026, filtered to CC0 and CC BY records. " +
+    "Cite dataset publishers and GBIF per " +
+    "https://www.gbif.org/citation-guidelines",
+  termsUrl: "https://www.gbif.org/terms/data-user",
+  source: {
+    kind: "json-api",
+    adapter: "paginated-rows",
+    endpoint: "https://api.gbif.org/v1/occurrence/search",
+    query: [
+      {
+        name: "scientificName",
+        value: "Balaenoptera musculus",
+      },
+      { name: "hasCoordinate", value: "true" },
+      { name: "occurrenceStatus", value: "PRESENT" },
+      { name: "license", value: "CC0_1_0" },
+      { name: "license", value: "CC_BY_4_0" },
+      { name: "year", value: "2024,2026" },
+    ],
+    resultsPath: "results",
+    countPath: "count",
+    pageSize: 300,
+    limitParameter: "limit",
+    offsetParameter: "offset",
+  },
+  schema: [
+    catalogField("key", "integer"),
+    catalogField("gbifID", "string"),
+    catalogField("occurrenceID", "string", true),
+    catalogField("scientificName", "string"),
+    catalogField("species", "string"),
+    catalogField("vernacularName", "string", true),
+    catalogField("decimalLatitude", "number", false, "deg"),
+    catalogField("decimalLongitude", "number", false, "deg"),
+    catalogField(
+      "coordinateUncertaintyInMeters",
+      "number",
+      true,
+      "m",
+    ),
+    catalogField("eventDate", "string", true),
+    catalogField("year", "integer"),
+    catalogField("month", "integer", true),
+    catalogField("day", "integer", true),
+    catalogField("country", "string", true),
+    catalogField("countryCode", "string", true),
+    catalogField("stateProvince", "string", true),
+    catalogField("locality", "string", true),
+    catalogField("basisOfRecord", "string"),
+    catalogField("occurrenceStatus", "string"),
+    catalogField("datasetName", "string", true),
+    catalogField("datasetKey", "string"),
+    catalogField("institutionCode", "string", true),
+    catalogField("collectionCode", "string", true),
+    catalogField("catalogNumber", "string", true),
+    catalogField("recordedBy", "string", true),
+    catalogField("rightsHolder", "string", true),
+    catalogField("license", "string"),
+    catalogField("references", "string", true),
+    catalogField("iucnRedListCategory", "string", true),
+  ],
+  geometryField: {
+    kind: "latitude-longitude",
+    latitudeField: "decimalLatitude",
+    longitudeField: "decimalLongitude",
+  },
+  timeField: "year",
+  updateCadence: "daily",
+  snapshotPolicy: alphaSnapshotPolicy,
+  declaredRowCount: null,
+  declaredExtent: null,
+  suggestedFacetFields: [
+    "country",
+    "datasetName",
+    "license",
+    "year",
+  ],
 };
 
 export const curatedCatalogEntries: readonly CatalogEntry[] = [
   globalPowerPlantsCatalogEntry,
+  ourAirportsCatalogEntry,
+  naturalEarthPopulatedPlacesCatalogEntry,
+  ourAirportsNavaidsCatalogEntry,
+  naturalEarthPortsCatalogEntry,
+  naturalEarthElevationPointsCatalogEntry,
+  usgsEarthquakesCatalogEntry,
+  nasaEonetCatalogEntry,
+  jaxaAw3d30CatalogEntry,
+  gbifBlueWhaleCatalogEntry,
 ];

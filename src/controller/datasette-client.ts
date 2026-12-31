@@ -1,4 +1,5 @@
 import type { CatalogEntry } from "../model/data-catalog";
+import type { DatasetExportLink } from "../model/data-state";
 import {
   createDatasetPreview,
   type DatasetPoint,
@@ -25,7 +26,7 @@ export type DatasetteFetch = (
 export type DatasetteProgress = {
   readonly phase: "preview-points" | "pin-rows";
   readonly rowsFetched: number;
-  readonly totalRows: number;
+  readonly totalRows: number | null;
   readonly fetchedBytes: number;
 };
 
@@ -48,15 +49,9 @@ export type DatasetteResult<T> =
       readonly errors: readonly string[];
     };
 
-export type DatasetteExportUrls = {
-  readonly htmlTable: string;
-  readonly csvAllMatching: string;
-  readonly jsonCurrentPage: string;
-};
-
 export type DatasettePreviewResult = {
   readonly preview: DatasetPreview;
-  readonly exportUrls: DatasetteExportUrls;
+  readonly exportLinks: readonly DatasetExportLink[];
 };
 
 export type DatasettePinRows = {
@@ -74,7 +69,6 @@ type DatasetteSource = Extract<
 
 type ParsedPage = {
   readonly rows: readonly Record<string, unknown>[];
-  readonly filteredRowCount: number;
   readonly nextPageCursor: string | null;
   readonly facets: readonly DatasetFacet[];
 };
@@ -190,6 +184,22 @@ function appendSort(
   );
 }
 
+function appendTableShape(
+  url: URL,
+  includeFacets: boolean,
+): void {
+  url.searchParams.set("_shape", "arrays");
+  url.searchParams.set(
+    "_extra",
+    includeFacets
+      ? "database,table,columns,facet_results"
+      : "database,table,columns",
+  );
+  if (!includeFacets) {
+    url.searchParams.set("_nofacet", "1");
+  }
+}
+
 function schemaColumns(
   entry: CatalogEntry,
 ): readonly string[] {
@@ -241,21 +251,26 @@ export function datasettePreviewUrl(
   }
   url.searchParams.set("_labels", "off");
   url.searchParams.set("_nosuggest", "1");
+  appendTableShape(
+    url,
+    exploration.facetFields.length > 0,
+  );
   return url.toString();
 }
 
-export function datasetteCountUrl(
+export function datasetteMetadataUrl(
   entry: CatalogEntry,
-  filtersInput: readonly DatasetFilter[] = [],
 ): string {
-  const filters = validFilters(entry, filtersInput);
-  const url = baseUrl(entry, "json");
-  appendColumns(url, schemaColumns(entry).slice(0, 1));
-  appendFilters(url, filters);
-  url.searchParams.set("_size", "0");
-  url.searchParams.set("_labels", "off");
-  url.searchParams.set("_nofacet", "1");
-  url.searchParams.set("_nosuggest", "1");
+  const source = sourceFor(entry);
+  const url = new URL(source.metadataEndpoint);
+  if (!url.pathname.endsWith(".json")) {
+    throw new Error(
+      "Datasette metadata endpoint must end in .json: " +
+        source.metadataEndpoint,
+    );
+  }
+  url.search = "";
+  url.hash = "";
   return url.toString();
 }
 
@@ -280,8 +295,8 @@ export function datasettePointsUrl(
     url.searchParams.set("_next", pageCursor);
   }
   url.searchParams.set("_labels", "off");
-  url.searchParams.set("_nofacet", "1");
   url.searchParams.set("_nosuggest", "1");
+  appendTableShape(url, false);
   return url.toString();
 }
 
@@ -302,15 +317,15 @@ export function datasettePinUrl(
     url.searchParams.set("_next", pageCursor);
   }
   url.searchParams.set("_labels", "off");
-  url.searchParams.set("_nofacet", "1");
   url.searchParams.set("_nosuggest", "1");
+  appendTableShape(url, false);
   return url.toString();
 }
 
-export function datasetteExportUrls(
+export function datasetteExportLinks(
   entry: CatalogEntry,
   explorationInput: DatasetExploration,
-): DatasetteExportUrls {
+): readonly DatasetExportLink[] {
   const exploration = validExploration(
     entry,
     explorationInput,
@@ -355,11 +370,20 @@ export function datasetteExportUrls(
   json.searchParams.set("_nofacet", "1");
   json.searchParams.set("_nosuggest", "1");
 
-  return {
-    htmlTable: html.toString(),
-    csvAllMatching: csv.toString(),
-    jsonCurrentPage: json.toString(),
-  };
+  return [
+    {
+      label: "Open in Datasette",
+      url: html.toString(),
+    },
+    {
+      label: "CSV all matching",
+      url: csv.toString(),
+    },
+    {
+      label: "JSON current page",
+      url: json.toString(),
+    },
+  ];
 }
 
 function isRecord(
@@ -375,13 +399,29 @@ function parseFacets(
 ): readonly DatasetFacet[] {
   if (facetFields.length === 0) return [];
   const facetResults = payload.facet_results;
-  if (!isRecord(facetResults)) {
+  const facetResultMap = isRecord(facetResults)
+    ? facetResults.results
+    : null;
+  const timedOut = isRecord(facetResults)
+    ? facetResults.timed_out
+    : null;
+  if (
+    !isRecord(facetResultMap) ||
+    !Array.isArray(timedOut) ||
+    timedOut.some(
+      (field: unknown) => typeof field !== "string",
+    )
+  ) {
     errors.push("Datasette response has no facet_results");
     return [];
   }
   const facets: DatasetFacet[] = [];
   for (const field of facetFields) {
-    const facet = facetResults[field];
+    if (timedOut.includes(field)) {
+      errors.push("Datasette facet timed out: " + field);
+      continue;
+    }
+    const facet = facetResultMap[field];
     if (
       !isRecord(facet) ||
       facet.name !== field ||
@@ -442,6 +482,9 @@ function parsePage(
     };
   }
   const template = sourceFor(entry).queryTemplate;
+  if (payload.ok !== true) {
+    errors.push("Datasette response is not ok");
+  }
   if (payload.database !== template.database) {
     errors.push("Datasette database does not match manifest");
   }
@@ -451,18 +494,6 @@ function parsePage(
   if (payload.truncated !== false) {
     errors.push("Datasette response is truncated");
   }
-  const filteredRowCount =
-    payload.filtered_table_rows_count;
-  if (
-    typeof filteredRowCount !== "number" ||
-    !Number.isInteger(filteredRowCount) ||
-    filteredRowCount < 0
-  ) {
-    errors.push(
-      "Datasette filtered_table_rows_count is invalid",
-    );
-  }
-
   const columnsValue = payload.columns;
   const columns: string[] = [];
   if (!Array.isArray(columnsValue)) {
@@ -540,21 +571,75 @@ function parsePage(
   }
 
   const facets = parseFacets(payload, facetFields, errors);
-  if (
-    errors.length > 0 ||
-    typeof filteredRowCount !== "number"
-  ) {
+  if (errors.length > 0) {
     return { ok: false, errors };
   }
   return {
     ok: true,
     value: {
       rows,
-      filteredRowCount,
       nextPageCursor,
       facets,
     },
   };
+}
+
+function parseMetadataTotal(
+  entry: CatalogEntry,
+  payload: unknown,
+): DatasetteResult<number> {
+  if (!isRecord(payload)) {
+    return {
+      ok: false,
+      errors: [
+        "Datasette metadata response must be an object",
+      ],
+    };
+  }
+  const template = sourceFor(entry).queryTemplate;
+  const errors: string[] = [];
+  if (payload.ok !== true) {
+    errors.push("Datasette metadata response is not ok");
+  }
+  if (payload.database !== template.database) {
+    errors.push(
+      "Datasette metadata database does not match manifest",
+    );
+  }
+  let totalRowCount: number | null = null;
+  if (!Array.isArray(payload.tables)) {
+    errors.push("Datasette metadata tables are invalid");
+  } else {
+    const table = payload.tables.find(
+      (item: unknown) =>
+        isRecord(item) && item.name === template.table,
+    );
+    if (!isRecord(table)) {
+      errors.push(
+        "Datasette metadata table is missing: " +
+          template.table,
+      );
+    } else {
+      if (
+        typeof table.count !== "number" ||
+        !Number.isInteger(table.count) ||
+        table.count < 0
+      ) {
+        errors.push("Datasette metadata count is invalid");
+      } else {
+        totalRowCount = table.count;
+      }
+      if (table.count_truncated !== false) {
+        errors.push(
+          "Datasette metadata count is truncated",
+        );
+      }
+    }
+  }
+  if (errors.length > 0 || totalRowCount === null) {
+    return { ok: false, errors };
+  }
+  return { ok: true, value: totalRowCount };
 }
 
 async function fetchJson(
@@ -691,7 +776,7 @@ export async function fetchDatasettePreview(
   const totalPromise =
     exploration.filters.length === 0
       ? Promise.resolve(null)
-      : fetchJson(datasetteCountUrl(entry), options);
+      : fetchJson(datasetteMetadataUrl(entry), options);
   const [pageFetched, totalFetched] = await Promise.all([
     pagePromise,
     totalPromise,
@@ -713,38 +798,24 @@ export async function fetchDatasettePreview(
   );
   if (!page.ok) return page;
 
-  let totalRowCount = page.value.filteredRowCount;
   let fetchedBytes = pageFetched.value.bytes;
+  let totalRowCount: number | null = null;
   if (totalFetched !== null && totalFetched.ok) {
     fetchedBytes += totalFetched.value.bytes;
-    const total = parsePage(
+    const total = parseMetadataTotal(
       entry,
       totalFetched.value.payload,
-      schemaColumns(entry).slice(0, 1),
-      [],
     );
     if (!total.ok) return total;
-    totalRowCount = total.value.filteredRowCount;
-  }
-
-  const filteredRowCount = page.value.filteredRowCount;
-  if (filteredRowCount > entry.snapshotPolicy.maxRows) {
-    return {
-      ok: false,
-      errors: [
-        "Filtered Dataset has " +
-          String(filteredRowCount) +
-          " rows, above the " +
-          String(entry.snapshotPolicy.maxRows) +
-          " row preview point cap. Add filters before previewing points.",
-      ],
-    };
+    totalRowCount = total.value;
   }
 
   const points: DatasetPoint[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
-  while (points.length < filteredRowCount) {
+  const pageSize =
+    sourceFor(entry).queryTemplate.pageSize;
+  for (;;) {
     const fetched = await fetchJson(
       datasettePointsUrl(entry, exploration, cursor),
       options,
@@ -758,28 +829,25 @@ export async function fetchDatasettePreview(
       [],
     );
     if (!pointsPage.ok) return pointsPage;
-    if (
-      pointsPage.value.filteredRowCount !== filteredRowCount
-    ) {
-      return {
-        ok: false,
-        errors: [
-          "Datasette filtered row count changed during preview",
-        ],
-      };
-    }
-    const expectedRows = Math.min(
-      sourceFor(entry).queryTemplate.pageSize,
-      filteredRowCount - points.length,
-    );
-    if (pointsPage.value.rows.length !== expectedRows) {
+    if (pointsPage.value.rows.length > pageSize) {
       return {
         ok: false,
         errors: [
           "Datasette points page returned " +
             String(pointsPage.value.rows.length) +
-            " rows, expected " +
-            String(expectedRows),
+            " rows, above page size " +
+            String(pageSize),
+        ],
+      };
+    }
+    if (
+      pointsPage.value.rows.length < pageSize &&
+      pointsPage.value.nextPageCursor !== null
+    ) {
+      return {
+        ok: false,
+        errors: [
+          "Datasette points page is short but has a next cursor",
         ],
       };
     }
@@ -789,32 +857,49 @@ export async function fetchDatasettePreview(
     );
     if (!pagePoints.ok) return pagePoints;
     points.push(...pagePoints.value);
-    options.onProgress?.({
-      phase: "preview-points",
-      rowsFetched: points.length,
-      totalRows: filteredRowCount,
-      fetchedBytes,
-    });
-    if (points.length < filteredRowCount) {
-      const next = pointsPage.value.nextPageCursor;
-      if (next === null || seenCursors.has(next)) {
-        return {
-          ok: false,
-          errors: [
-            "Datasette points pagination ended early",
-          ],
-        };
-      }
-      seenCursors.add(next);
-      cursor = next;
-    } else if (pointsPage.value.nextPageCursor !== null) {
+    if (points.length > entry.snapshotPolicy.maxRows) {
       return {
         ok: false,
         errors: [
-          "Datasette points pagination has extra rows",
+          "Filtered Dataset has more than " +
+            String(entry.snapshotPolicy.maxRows) +
+            " rows, above the " +
+            String(entry.snapshotPolicy.maxRows) +
+            " row preview point cap. Add filters before previewing points.",
         ],
       };
     }
+    options.onProgress?.({
+      phase: "preview-points",
+      rowsFetched: points.length,
+      totalRows: null,
+      fetchedBytes,
+    });
+    const next = pointsPage.value.nextPageCursor;
+    if (next === null) break;
+    if (seenCursors.has(next)) {
+      return {
+        ok: false,
+        errors: [
+          "Datasette points pagination repeated a cursor",
+        ],
+      };
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+
+  const filteredRowCount = points.length;
+  if (totalRowCount === null) {
+    totalRowCount = filteredRowCount;
+  }
+  if (filteredRowCount > totalRowCount) {
+    return {
+      ok: false,
+      errors: [
+        "Datasette filtered row count exceeds total row count",
+      ],
+    };
   }
 
   const preview = createDatasetPreview(entry, {
@@ -833,7 +918,7 @@ export async function fetchDatasettePreview(
     ok: true,
     value: {
       preview: preview.value,
-      exportUrls: datasetteExportUrls(entry, exploration),
+      exportLinks: datasetteExportLinks(entry, exploration),
     },
   };
 }
@@ -857,43 +942,13 @@ export async function fetchDatasettePinRows(
     };
   }
 
-  const countFetched = await fetchJson(
-    datasetteCountUrl(entry, filters),
-    options,
-  );
-  if (!countFetched.ok) return countFetched;
-  let fetchedBytes = countFetched.value.bytes;
-  const count = parsePage(
-    entry,
-    countFetched.value.payload,
-    schemaColumns(entry).slice(0, 1),
-    [],
-  );
-  if (!count.ok) return count;
-  const rowCount = count.value.filteredRowCount;
-  if (rowCount === 0) {
-    return {
-      ok: false,
-      errors: ["No rows match the current filters."],
-    };
-  }
-  if (rowCount > entry.snapshotPolicy.maxRows) {
-    return {
-      ok: false,
-      errors: [
-        "Dataset has " +
-          String(rowCount) +
-          " rows, above the " +
-          String(entry.snapshotPolicy.maxRows) +
-          " row pin cap. Add filters before pinning.",
-      ],
-    };
-  }
-
   const rows: Record<string, unknown>[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
-  while (rows.length < rowCount) {
+  let fetchedBytes = 0;
+  const pageSize =
+    sourceFor(entry).queryTemplate.pageSize;
+  for (;;) {
     const fetched = await fetchJson(
       datasettePinUrl(entry, filters, cursor),
       options,
@@ -919,26 +974,40 @@ export async function fetchDatasettePinRows(
       [],
     );
     if (!page.ok) return page;
-    if (page.value.filteredRowCount !== rowCount) {
-      return {
-        ok: false,
-        errors: [
-          "Datasette row count changed during pin fetch",
-        ],
-      };
-    }
-    const expectedRows = Math.min(
-      sourceFor(entry).queryTemplate.pageSize,
-      rowCount - rows.length,
-    );
-    if (page.value.rows.length !== expectedRows) {
+    if (page.value.rows.length > pageSize) {
       return {
         ok: false,
         errors: [
           "Datasette pin page returned " +
             String(page.value.rows.length) +
-            " rows, expected " +
-            String(expectedRows),
+            " rows, above page size " +
+            String(pageSize),
+        ],
+      };
+    }
+    if (
+      page.value.rows.length < pageSize &&
+      page.value.nextPageCursor !== null
+    ) {
+      return {
+        ok: false,
+        errors: [
+          "Datasette pin page is short but has a next cursor",
+        ],
+      };
+    }
+    if (
+      rows.length + page.value.rows.length >
+      entry.snapshotPolicy.maxRows
+    ) {
+      return {
+        ok: false,
+        errors: [
+          "Dataset has more than " +
+            String(entry.snapshotPolicy.maxRows) +
+            " rows, above the " +
+            String(entry.snapshotPolicy.maxRows) +
+            " row pin cap. Add filters before pinning.",
         ],
       };
     }
@@ -946,25 +1015,29 @@ export async function fetchDatasettePinRows(
     options.onProgress?.({
       phase: "pin-rows",
       rowsFetched: rows.length,
-      totalRows: rowCount,
+      totalRows: null,
       fetchedBytes,
     });
-    if (rows.length < rowCount) {
-      const next = page.value.nextPageCursor;
-      if (next === null || seenCursors.has(next)) {
-        return {
-          ok: false,
-          errors: ["Datasette pin pagination ended early"],
-        };
-      }
-      seenCursors.add(next);
-      cursor = next;
-    } else if (page.value.nextPageCursor !== null) {
+    const next = page.value.nextPageCursor;
+    if (next === null) break;
+    if (seenCursors.has(next)) {
       return {
         ok: false,
-        errors: ["Datasette pin pagination has extra rows"],
+        errors: [
+          "Datasette pin pagination repeated a cursor",
+        ],
       };
     }
+    seenCursors.add(next);
+    cursor = next;
+  }
+
+  const rowCount = rows.length;
+  if (rowCount === 0) {
+    return {
+      ok: false,
+      errors: ["No rows match the current filters."],
+    };
   }
 
   return {

@@ -3,6 +3,8 @@ import {
   alphaPinCaps,
   curatedCatalogEntries,
   globalPowerPlantsCatalogEntry,
+  naturalEarthPopulatedPlacesCatalogEntry,
+  ourAirportsCatalogEntry,
   validateCatalogEntry,
 } from "./data-catalog";
 
@@ -42,7 +44,22 @@ describe("Catalog Entry manifest", () => {
       globalPowerPlantsCatalogEntry,
     );
     expect(result.ok).toBe(true);
-    expect(curatedCatalogEntries).toHaveLength(1);
+    expect(curatedCatalogEntries).toHaveLength(10);
+    expect(
+      new Set(
+        curatedCatalogEntries.map(
+          (entry) => entry.catalogEntryId,
+        ),
+      ).size,
+    ).toBe(10);
+    for (const entry of curatedCatalogEntries) {
+      const validation = validateCatalogEntry(entry);
+      expect(
+        validation.ok,
+        entry.catalogEntryId +
+          JSON.stringify(validation),
+      ).toBe(true);
+    }
     expect(
       globalPowerPlantsCatalogEntry.catalogEntryId,
     ).toBe("datasette/global-power-plants");
@@ -55,6 +72,86 @@ describe("Catalog Entry manifest", () => {
     expect(
       globalPowerPlantsCatalogEntry.declaredRowCount,
     ).toBe(33643);
+  });
+
+  it("admits earth-wide static-url catalog entries", () => {
+    const entries = [
+      ourAirportsCatalogEntry,
+      naturalEarthPopulatedPlacesCatalogEntry,
+    ];
+    for (const entry of entries) {
+      expect(validateCatalogEntry(entry).ok).toBe(true);
+      expect(entry.accessKind).toBe("static-url");
+      expect(entry.license.family).toBe("public-domain");
+      expect(entry.declaredExtent).not.toBeNull();
+      const extent = entry.declaredExtent;
+      if (extent !== null) {
+        expect(
+          extent.maxLongitude - extent.minLongitude,
+        ).toBeGreaterThan(350);
+        expect(
+          extent.maxLatitude - extent.minLatitude,
+        ).toBeGreaterThan(150);
+      }
+    }
+    expect(ourAirportsCatalogEntry.catalogEntryId).toBe(
+      "ourairports/airports",
+    );
+    expect(ourAirportsCatalogEntry.format).toBe("csv");
+    expect(
+      ourAirportsCatalogEntry.suggestedFacetFields,
+    ).toContain("iso_country");
+    expect(
+      naturalEarthPopulatedPlacesCatalogEntry.catalogEntryId,
+    ).toBe("natural-earth/populated-places");
+    expect(
+      naturalEarthPopulatedPlacesCatalogEntry.format,
+    ).toBe("geojson");
+    expect(
+      naturalEarthPopulatedPlacesCatalogEntry
+        .suggestedFacetFields,
+    ).toContain("adm0name");
+    expect(
+      curatedCatalogEntries.map(
+        (entry) => entry.catalogEntryId,
+      ),
+    ).toEqual([
+      "datasette/global-power-plants",
+      "ourairports/airports",
+      "natural-earth/populated-places",
+      "ourairports/navaids",
+      "natural-earth/ports",
+      "natural-earth/elevation-points",
+      "usgs/earthquakes-past-month",
+      "nasa-eonet/open-point-events",
+      "jaxa-aw3d30/level-2-cog-tiles",
+      "gbif/blue-whale-occurrences-2024-2026",
+    ]);
+  });
+
+  it("rejects invalid suggested facet fields", () => {
+    const duplicate = draft();
+    duplicate.suggestedFacetFields = ["country", "country"];
+    expectError(
+      duplicate,
+      "suggestedFacetFields has duplicate field country",
+    );
+
+    const absent = draft();
+    absent.suggestedFacetFields = ["missing"];
+    expectError(
+      absent,
+      "suggestedFacetFields field is absent " +
+        "from schema: missing",
+    );
+
+    const numeric = draft();
+    numeric.suggestedFacetFields = ["capacity_mw"];
+    expectError(
+      numeric,
+      "suggestedFacetFields field is not " +
+        "categorical: capacity_mw",
+    );
   });
 
   it("rejects unknown taxonomy axis values", () => {

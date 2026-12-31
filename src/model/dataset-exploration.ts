@@ -181,6 +181,9 @@ function filterValueIsValid(
 export function suggestedFacetFields(
   entry: CatalogEntry,
 ): readonly string[] {
+  if (entry.suggestedFacetFields !== undefined) {
+    return [...entry.suggestedFacetFields];
+  }
   return entry.schema
     .filter((field) => {
       if (

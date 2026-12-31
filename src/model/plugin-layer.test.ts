@@ -24,12 +24,12 @@ const naturalEarth: LayerInstance = {
   sourceId: "natural-earth",
 };
 
-const labels: LayerInstance = {
-  id: "labels",
-  pluginId: "label-design",
-  kind: "labels",
-  renderer: "html-texture-labels",
-  sourceId: "label-catalogue",
+const data: LayerInstance = {
+  id: "data",
+  pluginId: "dataset-catalog",
+  kind: "data",
+  renderer: "dataset-points",
+  sourceId: "power-plants",
   visible: true,
   opacity: 1,
   order: 10,
@@ -48,12 +48,12 @@ describe("plugin layers", () => {
   });
 
   it("upserts layers idempotently", () => {
-    const once = upsertLayer([], labels);
-    expect(upsertLayer(once, labels)).toEqual(once);
+    const once = upsertLayer([], data);
+    expect(upsertLayer(once, data)).toEqual(once);
   });
 
   it("keeps one basemap across OSM and fallback", () => {
-    const withOsm = ensureBasemapLayer([labels], osm);
+    const withOsm = ensureBasemapLayer([data], osm);
     const withFallback = ensureBasemapLayer(
       withOsm,
       naturalEarth,
@@ -63,7 +63,7 @@ describe("plugin layers", () => {
         (layer) => layer.kind === "basemap",
       ),
     ).toEqual([naturalEarth]);
-    expect(withFallback).toContainEqual(labels);
+    expect(withFallback).toContainEqual(data);
     expect(
       ensureBasemapLayer(withFallback, naturalEarth),
     ).toEqual(withFallback);

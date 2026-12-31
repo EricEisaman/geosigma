@@ -107,10 +107,13 @@ Crash cause stays unverified unless output proves it.
 
 ## Composition hardening
 
-- Hard cap: 16 payload lines per block.
-- Hard cap: 64 characters per line.
+- Hard cap: 38 payload lines per block.
+- Hard cap: 123 characters per line.
 - Count lines and longest line first.
-- Printf writes cap at 12 content lines.
+- Printf writes cap at 36 content lines.
+- Combined envelope proven 2026-12-31:
+- 36 content lines at 69 characters.
+- 123 characters proven at 4 content lines.
 - No regex literals in printf payloads.
 - No nested quotes in printf payloads.
 - No escapes beyond line continuation.

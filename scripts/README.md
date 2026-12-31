@@ -9,11 +9,17 @@ Update this index in the same change.
 
 Line editor for paste-safe file changes.
 Modes: create, append, insert, replace, delete.
+Reports limits, content lines, payload estimate.
 
 ## verify-file.mjs
 
-Reports lines, max line, placeholders, tail.
+Reports lines, max line, limits, placeholders, tail.
 Use after every edit in the same block.
+
+## limits.mjs
+
+Payload limit 38, content limit 36, line limit 123.
+Combined proven: 36 content at 69 characters.
 
 ## image.mjs
 

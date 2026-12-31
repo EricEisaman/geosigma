@@ -1,3 +1,13 @@
+import {
+  addDatasetLayerHtml,
+  datasetPresentationHtml,
+  shareButtonHtml,
+  type DesignerDatasetItem,
+} from "./designer-dataset-view";
+
+export type DesignerDatasetPresentationItem =
+  DesignerDatasetItem;
+
 export type DesignerCatalogueItem = {
   readonly id: string;
   readonly name: string;
@@ -5,12 +15,6 @@ export type DesignerCatalogueItem = {
   readonly sourceProjectId?: string;
   readonly active: boolean;
   readonly draft?: boolean;
-};
-
-export type DesignerRuleItem = {
-  readonly id: string;
-  readonly action: string;
-  readonly text: string;
 };
 
 export type DesignerLayerItem = {
@@ -21,7 +25,7 @@ export type DesignerLayerItem = {
   readonly opacity: number;
   readonly selected: boolean;
   readonly supported: boolean;
-  readonly rules: readonly DesignerRuleItem[];
+  readonly dataset: DesignerDatasetItem | null;
 };
 
 export type DesignerViewModel = {
@@ -36,11 +40,17 @@ export type DesignerViewModel = {
   readonly layers: readonly DesignerLayerItem[];
   readonly storageStatus: string;
   readonly storagePersisted: boolean | null;
+  readonly storageWarningDismissed: boolean;
   readonly storageUsage: number | null;
   readonly storageQuota: number | null;
+  readonly storageHtml: string;
   readonly warnings: readonly string[];
   readonly error: string | null;
   readonly prompt: string | null;
+  readonly canAddDatasetLayer: boolean;
+  readonly addingDatasetLayer: boolean;
+  readonly datasetCatalogLabel: string | null;
+  readonly shareStatus: string | null;
 };
 
 function escapeHtml(text: string): string {
@@ -143,26 +153,11 @@ function selectedLayer(
   return vm.layers.find((layer) => layer.selected) ?? null;
 }
 
-function inspectorHtml(vm: DesignerViewModel): string {
+function presentationHtml(vm: DesignerViewModel): string {
   const layer = selectedLayer(vm);
   if (layer === null) {
     return '<p class="designer-empty">Select a layer.</p>';
   }
-  const rules =
-    layer.rules.length === 0
-      ? '<p class="designer-empty">No label rules.</p>'
-      : '<ul class="designer-rules">' +
-        layer.rules
-          .map(
-            (rule) =>
-              "<li><span>" +
-              escapeHtml(rule.action + " " + rule.text) +
-              '</span><button type="button" data-action="remove-rule" data-id="' +
-              escapeHtml(rule.id) +
-              '">Remove</button></li>',
-          )
-          .join("") +
-        "</ul>";
   return `
     <label>
       Layer name
@@ -194,16 +189,11 @@ function inspectorHtml(vm: DesignerViewModel): string {
         value="${layer.opacity}"
       />
     </label>
+      ${datasetPresentationHtml(layer.id, layer.dataset)}
     <div class="designer-row">
       <button type="button" data-action="move-layer-up" data-id="${escapeHtml(layer.id)}">Move up</button>
       <button type="button" data-action="move-layer-down" data-id="${escapeHtml(layer.id)}">Move down</button>
       <button type="button" data-action="delete-layer" data-id="${escapeHtml(layer.id)}">Delete layer</button>
-    </div>
-    <h3>Label rules</h3>
-    ${rules}
-    <div class="designer-row">
-      <button type="button" data-action="add-hide-places" data-id="${escapeHtml(layer.id)}" ${layer.supported ? "" : "disabled"}>Hide places</button>
-      <button type="button" data-action="add-show-countries" data-id="${escapeHtml(layer.id)}" ${layer.supported ? "" : "disabled"}>Show countries</button>
     </div>
   `;
 }
@@ -233,10 +223,12 @@ function messagesHtml(vm: DesignerViewModel): string {
         "</p>",
     );
   }
-  if (vm.storagePersisted === false) {
+  if (vm.storagePersisted === false && !vm.storageWarningDismissed) {
     parts.push(
-      '<p class="designer-warning">' +
-        "Browser storage is evictable. Export projects you need to keep." +
+      '<p class="designer-warning designer-storage-warning">' +
+        "<span>Browser storage is evictable. Export projects you need to keep.</span>" +
+        '<button type="button" data-action="dismiss-storage-warning" ' +
+        'aria-label="Dismiss storage warning">&times;</button>' +
         "</p>",
     );
   }
@@ -250,10 +242,11 @@ export function renderDesigner(
   const previewDisabled =
     layer === null || !layer.supported;
   return `
-  <section id="designer-app" class="designer-app" aria-label="Data Layer Designer">
+    <section id="designer-app" class="designer-app"
+      aria-label="Data Designer">
     <header class="designer-toolbar">
       <div>
-        <p class="designer-eyebrow">Data Layer Designer</p>
+          <p class="designer-eyebrow">Data Designer</p>
         <h2>${escapeHtml(vm.projectName ?? "No project")}${vm.draft ? " · draft" : ""}</h2>
       </div>
       <div class="designer-row">
@@ -266,6 +259,10 @@ export function renderDesigner(
           Import
           <input type="file" accept="application/json,.json" data-field="import-project" />
         </label>
+          ${shareButtonHtml(
+            vm.projectName === null,
+            vm.shareStatus,
+          )}
         <button type="button" class="fullscreen-toggle designer-fullscreen-toggle" data-action="toggle-designer-fullscreen" aria-label="Toggle Designer fullscreen">
           <span class="fullscreen-icon"></span>
         </button>
@@ -282,7 +279,11 @@ export function renderDesigner(
         ${catalogueHtml(vm)}
         <h3>Design layers</h3>
         ${layersHtml(vm)}
-        <button type="button" data-action="add-label-layer" ${vm.projectName === null ? "disabled" : ""}>Add label layer</button>
+          ${addDatasetLayerHtml(
+            vm.canAddDatasetLayer,
+            vm.addingDatasetLayer,
+            vm.datasetCatalogLabel,
+          )}
       </aside>
       <div class="designer-preview-panel">
         <div class="designer-row designer-preview-controls">
@@ -310,10 +311,11 @@ export function renderDesigner(
         <p class="designer-storage">
           Storage ${escapeHtml(vm.storageStatus)} · ${formatBytes(vm.storageUsage)} of ${formatBytes(vm.storageQuota)} · persisted ${vm.storagePersisted === null ? "unknown" : String(vm.storagePersisted)}
         </p>
+        ${vm.storageHtml}
       </div>
-      <aside class="designer-panel" aria-label="Layer inspector">
-        <h3>Inspector</h3>
-        ${inspectorHtml(vm)}
+        <aside class="designer-panel" aria-label="Presentation">
+          <h3>Presentation</h3>
+          ${presentationHtml(vm)}
       </aside>
     </div>
   </section>`;

@@ -5,7 +5,10 @@ import type {
   DatasetFilter,
 } from "../model/dataset-exploration";
 import {
-  datasetteExportUrls,
+  datasetteExportLinks,
+  datasetteMetadataUrl,
+  datasettePinUrl,
+  datasettePointsUrl,
   datasettePreviewUrl,
   fetchDatasettePinRows,
   fetchDatasettePreview,
@@ -86,7 +89,6 @@ function geometryRow(
 type PayloadOptions = {
   readonly columns: readonly string[];
   readonly rows: readonly Record<string, unknown>[];
-  readonly filteredRowCount: number;
   readonly next?: string | null;
   readonly facets?: Record<string, unknown>;
 };
@@ -95,6 +97,7 @@ function payload(
   options: PayloadOptions,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {
+    ok: true,
     database: "global-power-plants",
     table: "global-power-plants",
     columns: ["rowid", ...options.columns],
@@ -102,14 +105,32 @@ function payload(
       index + 1,
       ...options.columns.map((column) => row[column]),
     ]),
-    filtered_table_rows_count: options.filteredRowCount,
     next: options.next ?? null,
     truncated: false,
   };
   if (options.facets !== undefined) {
-    result.facet_results = options.facets;
+    result.facet_results = {
+      results: options.facets,
+      timed_out: [],
+    };
   }
   return result;
+}
+
+function metadataPayload(
+  totalRowCount: number,
+): Record<string, unknown> {
+  return {
+    ok: true,
+    database: "global-power-plants",
+    tables: [
+      {
+        name: "global-power-plants",
+        count: totalRowCount,
+        count_truncated: false,
+      },
+    ],
+  };
 }
 
 function response(
@@ -180,15 +201,46 @@ describe("Datasette client URLs", () => {
     expect(url.searchParams.get("_next")).toBe("abc");
     expect(url.searchParams.get("_labels")).toBe("off");
     expect(url.searchParams.get("_nosuggest")).toBe("1");
+    expect(url.searchParams.get("_shape")).toBe("arrays");
+    expect(url.searchParams.get("_extra")).toBe(
+      "database,table,columns,facet_results",
+    );
+    expect(url.searchParams.get("_nofacet")).toBeNull();
+    expect(datasetteMetadataUrl(entry)).toBe(
+      "https://datasette.io/global-power-plants.json",
+    );
+    const points = new URL(
+      datasettePointsUrl(entry, exploration, null),
+    );
+    expect(points.searchParams.get("_shape")).toBe(
+      "arrays",
+    );
+    expect(points.searchParams.get("_extra")).toBe(
+      "database,table,columns",
+    );
+    expect(points.searchParams.get("_nofacet")).toBe("1");
+    const pin = new URL(
+      datasettePinUrl(entry, [solarFilter], null),
+    );
+    expect(pin.searchParams.get("_shape")).toBe("arrays");
+    expect(pin.searchParams.get("_extra")).toBe(
+      "database,table,columns",
+    );
+    expect(pin.searchParams.get("_nofacet")).toBe("1");
 
-    const exports = datasetteExportUrls(entry, exploration);
-    const csv = new URL(exports.csvAllMatching);
+    const exportLinks = datasetteExportLinks(entry, exploration);
+    expect(exportLinks.map((link) => link.label)).toEqual([
+      "Open in Datasette",
+      "CSV all matching",
+      "JSON current page",
+    ]);
+    const csv = new URL(exportLinks[1]?.url ?? "");
     expect(csv.pathname.endsWith(".csv")).toBe(true);
     expect(csv.searchParams.get("_stream")).toBe("on");
     expect(csv.searchParams.get("_dl")).toBe("on");
-    const json = new URL(exports.jsonCurrentPage);
+    const json = new URL(exportLinks[2]?.url ?? "");
     expect(json.searchParams.get("_shape")).toBe("objects");
-    const html = new URL(exports.htmlTable);
+    const html = new URL(exportLinks[0]?.url ?? "");
     expect(html.searchParams.getAll("_facet")).toEqual([
       "country_long",
       "primary_fuel",
@@ -208,14 +260,8 @@ describe("Datasette preview fetch", () => {
       const parsed = new URL(url);
       const requestedColumns =
         parsed.searchParams.getAll("_col");
-      if (parsed.searchParams.get("_size") === "0") {
-        return response(
-          payload({
-            columns: ["gppd_idnr"],
-            rows: [],
-            filteredRowCount: 33643,
-          }),
-        );
+      if (parsed.pathname === "/global-power-plants.json") {
+        return response(metadataPayload(33643));
       }
       if (
         requestedColumns.length === 2 &&
@@ -225,7 +271,6 @@ describe("Datasette preview fetch", () => {
           payload({
             columns: ["latitude", "longitude"],
             rows: [geometryRow(1), geometryRow(2)],
-            filteredRowCount: 2,
           }),
         );
       }
@@ -233,7 +278,6 @@ describe("Datasette preview fetch", () => {
         payload({
           columns,
           rows,
-          filteredRowCount: 2,
           facets: {
             primary_fuel: {
               name: "primary_fuel",
@@ -304,7 +348,6 @@ describe("Datasette preview fetch", () => {
               rows: Array.from({ length: 1000 }, (_, i) =>
                 geometryRow(i),
               ),
-              filteredRowCount: 1001,
               next: "points-2",
             }),
           );
@@ -313,7 +356,6 @@ describe("Datasette preview fetch", () => {
           payload({
             columns: ["latitude", "longitude"],
             rows: [geometryRow(1000)],
-            filteredRowCount: 1001,
           }),
         );
       }
@@ -323,7 +365,6 @@ describe("Datasette preview fetch", () => {
           rows: Array.from({ length: 100 }, (_, i) =>
             rowFactory(i),
           ),
-          filteredRowCount: 1001,
           next: "page-2",
         }),
       );
@@ -359,7 +400,6 @@ describe("Datasette preview fetch", () => {
         payload({
           columns: [...columns, "secret"],
           rows: [rowFactory(1, { secret: "hidden" })],
-          filteredRowCount: 1,
         }),
       );
     const drift = await fetchDatasettePreview(
@@ -404,25 +444,13 @@ describe("Datasette pin fetch", () => {
       rowFactory(1, { primary_fuel: "Solar" }),
       rowFactory(2, { primary_fuel: "Solar" }),
     ];
-    const fetchFake: DatasetteFetch = async (url) => {
-      const parsed = new URL(url);
-      if (parsed.searchParams.get("_size") === "0") {
-        return response(
-          payload({
-            columns: ["gppd_idnr"],
-            rows: [],
-            filteredRowCount: 2,
-          }),
-        );
-      }
-      return response(
+    const fetchFake: DatasetteFetch = async () =>
+      response(
         payload({
           columns,
           rows,
-          filteredRowCount: 2,
         }),
       );
-    };
     const progress: DatasetteProgress[] = [];
     const result = await fetchDatasettePinRows(
       entry,
@@ -450,31 +478,46 @@ describe("Datasette pin fetch", () => {
     expect(
       progress[progress.length - 1]?.rowsFetched,
     ).toBe(2);
+    expect(
+      progress[progress.length - 1]?.totalRows,
+    ).toBeNull();
   });
 
-  it("stops at count when pin row cap is exceeded", async () => {
+  it("stops during pagination when pin row cap is exceeded", async () => {
+    const cappedEntry = {
+      ...entry,
+      snapshotPolicy: {
+        ...entry.snapshotPolicy,
+        maxRows: 2500,
+      },
+    };
+    const pageRows = Array.from({ length: 1000 }, (_, i) =>
+      rowFactory(i),
+    );
     const urls: string[] = [];
     const fetchFake: DatasetteFetch = async (url) => {
       urls.push(url);
+      const parsed = new URL(url);
+      const cursor = Number(
+        parsed.searchParams.get("_next") ?? "0",
+      );
       return response(
         payload({
-          columns: ["gppd_idnr"],
-          rows: [],
-          filteredRowCount: entry.snapshotPolicy.maxRows + 1,
+          columns,
+          rows: pageRows,
+          next: String(cursor + 1),
         }),
       );
     };
     const result = await fetchDatasettePinRows(
-      entry,
+      cappedEntry,
       [],
       { fetch: fetchFake, now: fixedNow },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.errors.join("; ")).toContain(
-        String(entry.snapshotPolicy.maxRows),
-      );
+      expect(result.errors.join("; ")).toContain("2500");
     }
-    expect(urls).toHaveLength(1);
+    expect(urls).toHaveLength(3);
   });
 });

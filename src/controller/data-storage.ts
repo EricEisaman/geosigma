@@ -428,7 +428,21 @@ export async function readLocalDataSummary(
 }
 
 export async function clearAllLocalDataStorage(): Promise<void> {
-  await clearPreviewCache();
-  await clearFetchedData();
+  const database = await openDatabase();
+  try {
+    const stores = [
+      snapshotStoreName,
+      snapshotMetadataStoreName,
+      previewCacheStoreName,
+      previewCacheMetadataStoreName,
+    ];
+    const transaction = database.transaction(stores, "readwrite");
+    for (const storeName of stores) {
+      transaction.objectStore(storeName).clear();
+    }
+    await transactionDone(transaction);
+  } finally {
+    database.close();
+  }
   await clearDesignerProjects();
 }
