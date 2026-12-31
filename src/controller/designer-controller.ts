@@ -306,6 +306,7 @@ function clampedClusterCount(
 function syncedPresentationForLayer(
   source: DatasetLayerPresentation,
   pointCount: number,
+  color: string,
 ): DatasetLayerPresentation {
   const automaticClusterCount = clampedClusterCount(
     source.automaticClusterCount,
@@ -317,6 +318,7 @@ function syncedPresentationForLayer(
   );
   return {
     ...source,
+    color,
     clusteringEnabled:
       source.clusteringEnabled &&
       pointCount > 0 &&
@@ -358,6 +360,7 @@ function withSyncedPresentation(
     const presentation = syncedPresentationForLayer(
       source,
       layer.payload.points.length,
+      layer.payload.presentation.color,
     );
     if (samePresentation(layer.payload.presentation, presentation)) {
       return layer;
@@ -406,6 +409,7 @@ export function addDatasetLayer(
           presentation: syncedPresentationForLayer(
             sourcePresentation,
             payload.points.length,
+            payload.presentation.color,
           ),
         }
       : payload;
@@ -495,31 +499,14 @@ export function setDatasetLayerColor(
     return result(model);
   }
   const normalized = color.toLowerCase();
-  const project = currentProject(model);
-  if (project === null) return result(model);
-  const layer = datasetLayerById(project, layerId);
-  if (layer === null) return result(model);
-  const catalogEntryId = layer.payload.source.catalogEntryId;
-  if (!datasetSourceSyncEnabled(project, catalogEntryId)) {
-    return mapDatasetPresentation(
-      model,
-      layerId,
-      (presentation) =>
-        presentation.color === normalized
-          ? presentation
-          : { ...presentation, color: normalized },
-      "layer:" + layerId + ":color",
-    );
-  }
-  return result(
-    editDraft(
-      model,
-      withSyncedPresentation(project, catalogEntryId, {
-        ...layer.payload.presentation,
-        color: normalized,
-      }),
-      "dataset-source:" + catalogEntryId + ":color",
-    ),
+  return mapDatasetPresentation(
+    model,
+    layerId,
+    (presentation) =>
+      presentation.color === normalized
+        ? presentation
+        : { ...presentation, color: normalized },
+    "layer:" + layerId + ":color",
   );
 }
 
