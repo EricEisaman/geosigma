@@ -67,7 +67,6 @@ import {
   requestActivateProject,
   requestSaveDraft,
   selectLayer,
-  setBaseMap,
   setDesignerError,
   setLayerOpacity,
   setLayerVisible,
@@ -3082,8 +3081,6 @@ function designerViewModel(): DesignerViewModel {
         designerModel.draftProject !== null,
     })),
     projectName: project?.name ?? null,
-    baseMapKind: project?.baseMap.kind ?? "osm",
-    baseMapStyle: project?.baseMap.style ?? "voyager",
     draft: designerModel.draftProject !== null,
     canUndo: designerModel.historyPast.length > 0,
     canRedo: designerModel.historyFuture.length > 0,
@@ -3598,6 +3595,7 @@ function wireDesigner(): void {
         dispatchDesigner(
           setPreviewMode(designerModel, target.checked),
         );
+        syncDatasetPoints();
       }
       if (field === "import-project") {
         const file = target.files?.[0];
@@ -3634,29 +3632,6 @@ function wireDesigner(): void {
     if (target instanceof HTMLSelectElement) {
       const field = target.dataset.field;
       const id = target.dataset.id;
-      const project = designerProject();
-      if (field === "basemap-kind") {
-        dispatchDesigner(
-          setBaseMap(
-            designerModel,
-            target.value === "natural-earth"
-              ? { kind: "natural-earth" }
-              : {
-                  kind: "osm",
-                  style:
-                    project?.baseMap.style ?? "voyager",
-                },
-          ),
-        );
-      }
-      if (field === "basemap-style") {
-        dispatchDesigner(
-          setBaseMap(designerModel, {
-            kind: "osm",
-            style: target.value,
-          }),
-        );
-      }
       if (field === "cluster-method" && id) {
         const method = target.value;
         if (method === "elbow" || method === "silhouette") {
