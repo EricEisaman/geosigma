@@ -193,9 +193,20 @@ import {
   renderDataStorage,
 } from "./view/data-view";
 import type { DataViewModel } from "./view/data-view";
+import {
+  fetchProjectCatalogIndex,
+  fetchProjectCatalogRestore,
+} from "./controller/project-catalog-client";
+import type {
+  ProjectCatalogEntry,
+  ProjectCatalogIndex,
+} from "./model/project-catalog";
+import { renderProjectCatalog } from
+  "./view/project-catalog-view";
 import "./view/shell.css";
 import "./view/designer.css";
 import "./view/data.css";
+import "./view/project-catalog.css";
 
 type ShellState = "booting" | "ready" | "failed";
 type ShellEvent = "ready" | "failed";
@@ -2539,6 +2550,17 @@ let designerSharePendingFailed = false;
 let designerShareFailedHash: string | null = null;
 let designerProjectLoadOperationId = 0;
 let storageWarningDismissed = false;
+let projectCatalogStatus:
+  | "loading"
+  | "ready"
+  | "error" = "loading";
+let projectCatalogIndex: ProjectCatalogIndex | null =
+  null;
+let projectCatalogError: string | null = null;
+let projectCatalogNotice: string | null = null;
+let projectCatalogOpeningEntryId: string | null = null;
+let projectCatalogOpeningStatus: string | null = null;
+let projectCatalogLoadOperationId = 0;
 
 function designerProject() {
   return (
@@ -2754,14 +2776,24 @@ async function copyDesignerShareLink(): Promise<void> {
 }
 
 type DesignerProjectRestoreOptions = {
-  readonly kind: "shared" | "import";
+  readonly kind: "shared" | "import" | "catalog";
   readonly hash: string;
 };
+
+type DesignerProjectRestoreResult =
+  | {
+      readonly ok: true;
+      readonly projectId: string;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
 
 async function restoreDesignerProject(
   restore: SharedProjectRestore,
   options: DesignerProjectRestoreOptions,
-): Promise<void> {
+): Promise<DesignerProjectRestoreResult> {
   const abort = new AbortController();
   const operationId = ++designerProjectLoadOperationId;
   designerShareRestoreAbort = abort;
@@ -2769,11 +2801,17 @@ async function restoreDesignerProject(
   designerShareFailedHash = null;
   const total = restore.datasetLayers.length;
   const layerKind =
-    options.kind === "shared" ? "shared" : "imported";
+    options.kind === "shared"
+      ? "shared"
+      : options.kind === "catalog"
+        ? "catalog"
+        : "imported";
   designerShareStatus =
-    "Restoring " + String(total) + " " + layerKind +
-    " dataset layer" +
-    (total === 1 ? "" : "s") + "...";
+    total === 0 && options.kind === "catalog"
+      ? "Opening catalog project..."
+      : "Restoring " + String(total) + " " + layerKind +
+        " dataset layer" +
+        (total === 1 ? "" : "s") + "...";
   renderDesignerRoot();
   const restoreByLayerId = new Map(
     restore.datasetLayers.map(
@@ -2800,7 +2838,12 @@ async function restoreDesignerProject(
       layers.push(layer);
       continue;
     }
-    if (!restoreIsCurrent()) return;
+    if (!restoreIsCurrent()) {
+      return {
+        ok: false,
+        error: "Project restore was cancelled.",
+      };
+    }
     const entry = catalogEntryById(
       layer.payload.source.catalogEntryId,
     );
@@ -2835,7 +2878,12 @@ async function restoreDesignerProject(
         },
       );
     } catch (error) {
-      if (!restoreIsCurrent()) return;
+      if (!restoreIsCurrent()) {
+        return {
+          ok: false,
+          error: "Project restore was cancelled.",
+        };
+      }
       failures.push(
         layer.name + ": " +
           errorMessage(
@@ -2846,7 +2894,12 @@ async function restoreDesignerProject(
       layers.push(layer);
       continue;
     }
-    if (!restoreIsCurrent()) return;
+    if (!restoreIsCurrent()) {
+      return {
+        ok: false,
+        error: "Project restore was cancelled.",
+      };
+    }
     if (!result.ok) {
       failures.push(
         layer.name + ": " + result.errors.join(" "),
@@ -2919,34 +2972,72 @@ async function restoreDesignerProject(
       );
     }
   }
-  if (!restoreIsCurrent()) return;
+  if (!restoreIsCurrent()) {
+    return {
+      ok: false,
+      error: "Project restore was cancelled.",
+    };
+  }
   designerShareRestoreAbort = null;
   designerShareRestoreHash = null;
-  if (options.kind === "import") {
+  if (
+    options.kind === "import" ||
+    options.kind === "catalog"
+  ) {
     if (failures.length > 0) {
       designerShareStatus = null;
-      dispatchDesigner(
-        setDesignerError(
-          designerModel,
-          "Imported project was not stored. " +
-            failures.join(" "),
-        ),
-      );
-      return;
+      const error =
+        (options.kind === "catalog"
+          ? "Catalog project was not stored. "
+          : "Imported project was not stored. ") +
+        failures.join(" ");
+      if (options.kind === "import") {
+        dispatchDesigner(
+          setDesignerError(designerModel, error),
+        );
+      }
+      return { ok: false, error };
     }
+    const importedProjectId = crypto.randomUUID();
     const result = importProject(
       designerModel,
       { ...restore.project, layers },
-      crypto.randomUUID(),
+      importedProjectId,
       nowIso(),
     );
+    if (result.model.error !== null) {
+      designerShareStatus = null;
+      if (options.kind === "import") {
+        dispatchDesigner(result);
+      }
+      return {
+        ok: false,
+        error: result.model.error,
+      };
+    }
     designerShareStatus =
-      result.model.error === null && changed.length > 0
-        ? changed.join(" ")
-        : null;
+      changed.length > 0 ? changed.join(" ") : null;
+    if (options.kind === "catalog") {
+      await dispatchDesigner(result);
+      syncDatasetPoints();
+      if (designerModel.error !== null) {
+        designerShareStatus = null;
+        return {
+          ok: false,
+          error: designerModel.error,
+        };
+      }
+      return {
+        ok: true,
+        projectId: importedProjectId,
+      };
+    }
     dispatchDesigner(result);
     syncDatasetPoints();
-    return;
+    return {
+      ok: true,
+      projectId: importedProjectId,
+    };
   }
   const statusParts: string[] = [];
   if (failures.length > 0) {
@@ -2966,6 +3057,7 @@ async function restoreDesignerProject(
       : statusParts.join(" "),
     failures.length > 0,
   );
+  return { ok: true, projectId: restore.project.id };
 }
 
 function handleDesignerShareHash(): boolean {
@@ -3323,7 +3415,7 @@ async function executeDesignerEffect(
 
 function dispatchDesigner(
   next: DesignerResult,
-): void {
+): Promise<void> {
   const previous = designerModel;
   designerModel = next.model;
   const previousProject =
@@ -3349,9 +3441,9 @@ function dispatchDesigner(
     }
   }
   renderDesignerRoot();
-  for (const effect of next.effects) {
-    void executeDesignerEffect(effect);
-  }
+  const effectPromises = next.effects.map((effect) =>
+    executeDesignerEffect(effect),
+  );
   if (
     (previous.draftProject === null) !==
       (next.model.draftProject === null) ||
@@ -3373,6 +3465,210 @@ function dispatchDesigner(
       syncDatasetPoints();
     }
   }
+  return Promise.all(effectPromises).then(
+    () => undefined,
+  );
+}
+
+function renderProjectCatalogRoot(): void {
+  const root = document.getElementById(
+    "project-catalog-root",
+  );
+  if (root === null) return;
+  root.innerHTML = renderProjectCatalog({
+    status: projectCatalogStatus,
+    description: projectCatalogIndex?.description ?? "",
+    entries:
+      projectCatalogIndex?.projects.map((entry) => ({
+        id: entry.id,
+        name: entry.project.name,
+        description: entry.description,
+        tags: entry.tags,
+        layerCount: entry.summary.layerCount,
+        datasetLayerCount:
+          entry.summary.datasetLayerCount,
+        totalPointCount: entry.summary.totalPointCount,
+        layerNames: entry.summary.layerNames,
+        updatedAt: entry.project.updatedAt,
+        available: entry.available,
+        unavailableReason: entry.unavailableReason,
+      })) ?? [],
+    skippedCount: projectCatalogIndex?.skippedCount ?? 0,
+    error: projectCatalogError,
+    notice: projectCatalogNotice,
+    openingEntryId: projectCatalogOpeningEntryId,
+    openingStatus: projectCatalogOpeningStatus,
+  });
+}
+
+async function loadProjectCatalog(): Promise<void> {
+  const operationId = ++projectCatalogLoadOperationId;
+  projectCatalogStatus = "loading";
+  projectCatalogError = null;
+  renderProjectCatalogRoot();
+  const result = await fetchProjectCatalogIndex({
+    fetch: browserFetch,
+  });
+  if (operationId !== projectCatalogLoadOperationId) {
+    return;
+  }
+  if (result.ok) {
+    projectCatalogIndex = result.value;
+    projectCatalogStatus = "ready";
+    projectCatalogError = null;
+  } else {
+    projectCatalogIndex = null;
+    projectCatalogStatus = "error";
+    projectCatalogError = result.error;
+  }
+  renderProjectCatalogRoot();
+}
+
+async function openProjectCatalogEntry(
+  entry: ProjectCatalogEntry,
+): Promise<void> {
+  if (
+    projectCatalogOpeningEntryId !== null ||
+    !entry.available
+  ) {
+    return;
+  }
+  if (designerModel.draftProject !== null) {
+    projectCatalogNotice =
+      "Save or discard the current draft in Designer " +
+      "before opening a catalog project.";
+    renderProjectCatalogRoot();
+    return;
+  }
+  const hashAtStart = window.location.hash;
+  projectCatalogOpeningEntryId = entry.id;
+  projectCatalogOpeningStatus =
+    "Fetching and verifying " +
+    entry.project.name +
+    "...";
+  projectCatalogNotice = null;
+  renderProjectCatalogRoot();
+  const fetched = await fetchProjectCatalogRestore(
+    entry,
+    { fetch: browserFetch },
+  );
+  const currentHash = window.location.hash;
+  const hashChanged =
+    currentHash !== hashAtStart &&
+    !(hashAtStart === "" && currentHash === "#projects");
+  if (hashChanged) {
+    projectCatalogOpeningEntryId = null;
+    projectCatalogOpeningStatus = null;
+    projectCatalogNotice =
+      "Opening " + entry.project.name + " was cancelled.";
+    renderProjectCatalogRoot();
+    return;
+  }
+  if (!fetched.ok) {
+    projectCatalogOpeningEntryId = null;
+    projectCatalogOpeningStatus = null;
+    projectCatalogNotice = fetched.error;
+    renderProjectCatalogRoot();
+    return;
+  }
+  if (designerModel.draftProject !== null) {
+    projectCatalogOpeningEntryId = null;
+    projectCatalogOpeningStatus = null;
+    projectCatalogNotice =
+      "Save or discard the current draft in Designer " +
+      "before opening a catalog project.";
+    renderProjectCatalogRoot();
+    return;
+  }
+  supersedeDesignerShare();
+  projectCatalogOpeningStatus =
+    fetched.value.datasetLayers.length > 0
+      ? "Restoring " +
+        String(fetched.value.datasetLayers.length) +
+        " dataset layer" +
+        (fetched.value.datasetLayers.length === 1
+          ? ""
+          : "s") +
+        " for " +
+        entry.project.name +
+        "..."
+      : "Opening " + entry.project.name + " in Designer...";
+  renderProjectCatalogRoot();
+  const restored = await restoreDesignerProject(
+    fetched.value,
+    { kind: "catalog", hash: currentHash },
+  );
+  if (!restored.ok) {
+    projectCatalogOpeningEntryId = null;
+    projectCatalogOpeningStatus = null;
+    projectCatalogNotice = restored.error;
+    renderProjectCatalogRoot();
+    return;
+  }
+  if (designerModel.draftProject !== null) {
+    projectCatalogOpeningEntryId = null;
+    projectCatalogOpeningStatus = null;
+    projectCatalogNotice =
+      "Catalog project was imported. Save or discard " +
+      "the current draft, then select it in Designer.";
+    renderProjectCatalogRoot();
+    return;
+  }
+  projectCatalogOpeningStatus =
+    "Opening " + entry.project.name + " in Designer...";
+  renderProjectCatalogRoot();
+  const restoreStatus = designerShareStatus;
+  await dispatchDesigner(
+    requestActivateProject(
+      designerModel,
+      restored.projectId,
+    ),
+  );
+  if (
+    designerModel.activeProject?.id !== restored.projectId
+  ) {
+    projectCatalogOpeningEntryId = null;
+    projectCatalogOpeningStatus = null;
+    projectCatalogNotice =
+      designerModel.error ??
+      "Catalog project was imported but could not be opened.";
+    renderProjectCatalogRoot();
+    return;
+  }
+  designerShareStatus = restoreStatus;
+  projectCatalogOpeningEntryId = null;
+  projectCatalogOpeningStatus = null;
+  projectCatalogNotice = null;
+  renderProjectCatalogRoot();
+  window.location.hash = "#design";
+  renderDesignerRoot();
+}
+
+function wireProjectCatalog(): void {
+  const root = document.getElementById(
+    "project-catalog-root",
+  );
+  if (root === null) return;
+  root.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const button = target.closest("[data-action]");
+    if (!(button instanceof HTMLElement)) return;
+    if (button.dataset.action === "retry-project-catalog") {
+      projectCatalogNotice = null;
+      void loadProjectCatalog();
+      return;
+    }
+    if (button.dataset.action !== "open-catalog-project") {
+      return;
+    }
+    const entry = projectCatalogIndex?.projects.find(
+      (item) => item.id === button.dataset.id,
+    );
+    if (entry !== undefined) {
+      void openProjectCatalogEntry(entry);
+    }
+  });
 }
 
 function nowIso(): string {
@@ -3751,8 +4047,11 @@ async function initializeDesigner(): Promise<void> {
 render();
 renderDataRoot();
 renderDesignerRoot();
+renderProjectCatalogRoot();
 wireData();
 wireDesigner();
+wireProjectCatalog();
+void loadProjectCatalog();
 if (
   explorationQueryFromHash(window.location.hash) !==
   null

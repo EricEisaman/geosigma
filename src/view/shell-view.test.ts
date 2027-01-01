@@ -16,7 +16,10 @@ describe("shell view", () => {
     expect(html).not.toContain(">Layers<");
     expect(html).toContain("<h2>Projects</h2>");
     expect(html).toContain(
-      "<p>Project catalog under construction.</p>",
+      '<div id="project-catalog-root"></div>',
+    );
+    expect(html).not.toContain(
+      "Project catalog under construction.",
     );
     const sections = [
       `id="globe"`,
