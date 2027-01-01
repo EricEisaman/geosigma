@@ -17,10 +17,21 @@ const project: LayerProject = {
 };
 
 describe("designer storage helpers", () => {
-  it("exports and parses one JSON project artifact", () => {
+  it("exports and parses one metadata artifact", () => {
     const text = exportProjectJson(project);
     expect(text.endsWith("\n")).toBe(true);
-    expect(parseProjectJson(text)).toEqual(project);
+    expect(text.split("\n")).toHaveLength(2);
+    expect(parseProjectJson(text)).toEqual({
+      format: "geosigma-project-metadata",
+      formatVersion: 1,
+      schemaVersion: 2,
+      id: "project-1",
+      name: "Design",
+      createdAt: "2026-12-28T00:00:00.000Z",
+      updatedAt: "2026-12-28T00:00:00.000Z",
+      baseMap: { kind: "osm", style: "voyager" },
+      layers: [],
+    });
   });
 
   it("sorts catalogue metadata newest first", () => {

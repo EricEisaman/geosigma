@@ -1,6 +1,7 @@
-import type {
-  CatalogueMetadata,
-  LayerProject,
+import {
+  projectExportArtifact,
+  type CatalogueMetadata,
+  type LayerProject,
 } from "../model/layer-project";
 import type { DesignerEffect } from "./designer-controller";
 
@@ -278,7 +279,7 @@ export async function requestStoragePersistence(): Promise<StorageInfo> {
 export function exportProjectJson(
   project: LayerProject,
 ): string {
-  return JSON.stringify(project, null, 2) + "\n";
+  return JSON.stringify(projectExportArtifact(project)) + "\n";
 }
 
 export function parseProjectJson(text: string): unknown {
