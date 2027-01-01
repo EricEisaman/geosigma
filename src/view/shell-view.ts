@@ -87,7 +87,7 @@ export function renderShell(vm: ShellViewModel): string {
         <section id="projects" class="wrapper">
           <div class="inner">
             <h2>Projects</h2>
-            <p>Project catalog under construction.</p>
+            <div id="project-catalog-root"></div>
           </div>
         </section>
       </main>

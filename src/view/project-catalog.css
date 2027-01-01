@@ -1,0 +1,143 @@
+.project-catalog-status {
+  margin: 1.5rem 0 0;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.project-catalog-error {
+  margin: 1.5rem 0 0;
+  padding: 1rem 1.25rem;
+  border-left: 4px solid #ffffff;
+  background: rgba(23, 18, 43, 0.38);
+  color: #ffffff;
+}
+
+.project-catalog-error p {
+  margin: 0 0 1rem;
+}
+
+.project-catalog-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 1.25rem;
+  margin-top: 2rem;
+}
+
+.project-catalog-card {
+  display: flex;
+  flex-direction: column;
+  padding: 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 1rem;
+  background: rgba(23, 18, 43, 0.34);
+  box-shadow: 0 1rem 2.5rem rgba(23, 18, 43, 0.22);
+}
+
+.project-catalog-card h3 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 1.35rem;
+  line-height: 1.25;
+}
+
+.project-catalog-description {
+  margin: 0.75rem 0 0;
+}
+
+.project-catalog-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0 0;
+}
+
+.project-catalog-meta dt {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.project-catalog-meta dd {
+  margin: 0.25rem 0 0;
+  color: #ffffff;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.project-catalog-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-catalog-tags li {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 0.75rem;
+}
+
+.project-catalog-layers {
+  margin-top: 1.25rem;
+}
+
+.project-catalog-layers summary {
+  color: #ffffff;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.project-catalog-layers ul {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+  line-height: 1.7;
+}
+
+.project-catalog-unavailable {
+  color: #ffffff;
+}
+
+.project-catalog-button {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 0.8rem 1.4rem;
+  border: 1px solid #ffffff;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #312450;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.project-catalog-card .project-catalog-button {
+  margin-top: 1.5rem;
+}
+
+.project-catalog-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.82);
+  transform: translateY(-1px);
+}
+
+.project-catalog-button:focus-visible {
+  outline: 3px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 3px;
+}
+
+.project-catalog-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}

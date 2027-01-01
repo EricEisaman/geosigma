@@ -35,4 +35,31 @@ describe("composition root", () => {
     expect(mainSource).not.toContain("basemap-style");
     expect(mainSource).not.toContain("setBaseMap");
   });
+
+  it("wires the project catalog", () => {
+    expect(mainSource).toContain("project-catalog.css");
+    expect(mainSource).toContain("project-catalog-root");
+    expect(mainSource).toContain(
+      "renderProjectCatalogRoot();",
+    );
+    expect(mainSource).toContain("wireProjectCatalog();");
+    expect(mainSource).toContain(
+      "void loadProjectCatalog();",
+    );
+    expect(mainSource).toContain(
+      "fetchProjectCatalogIndex",
+    );
+    expect(mainSource).toContain(
+      "fetchProjectCatalogRestore",
+    );
+    expect(mainSource).toContain(
+      '"retry-project-catalog"',
+    );
+    expect(mainSource).toContain(
+      '"open-catalog-project"',
+    );
+    expect(mainSource).toContain(
+      '{ kind: "catalog", hash: currentHash }',
+    );
+  });
 });
