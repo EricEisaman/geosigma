@@ -92,6 +92,7 @@ import {
   effectiveClusterCount,
   isDatasetLayer,
   layerProjectSchemaVersion,
+  parseProjectExportArtifact,
   presentationForRestoredDatasetLayer,
   sharedProjectRestoreFromParams,
   shareParamsForProject,
@@ -2752,19 +2753,26 @@ async function copyDesignerShareLink(): Promise<void> {
   );
 }
 
-async function restoreSharedDesignerProject(
+type DesignerProjectRestoreOptions = {
+  readonly kind: "shared" | "import";
+  readonly hash: string;
+};
+
+async function restoreDesignerProject(
   restore: SharedProjectRestore,
-  hash: string,
+  options: DesignerProjectRestoreOptions,
 ): Promise<void> {
   const abort = new AbortController();
   const operationId = ++designerProjectLoadOperationId;
   designerShareRestoreAbort = abort;
-  designerShareRestoreHash = hash;
+  designerShareRestoreHash = options.hash;
   designerShareFailedHash = null;
   const total = restore.datasetLayers.length;
+  const layerKind =
+    options.kind === "shared" ? "shared" : "imported";
   designerShareStatus =
-    "Restoring " + String(total) +
-    " shared dataset layer" +
+    "Restoring " + String(total) + " " + layerKind +
+    " dataset layer" +
     (total === 1 ? "" : "s") + "...";
   renderDesignerRoot();
   const restoreByLayerId = new Map(
@@ -2775,9 +2783,9 @@ async function restoreSharedDesignerProject(
   const restoreIsCurrent = (): boolean =>
     !abort.signal.aborted &&
     designerShareRestoreAbort === abort &&
-    designerShareRestoreHash === hash &&
+    designerShareRestoreHash === options.hash &&
     designerProjectLoadOperationId === operationId &&
-    window.location.hash === hash;
+    window.location.hash === options.hash;
   const layers: LayerProject["layers"][number][] = [];
   const failures: string[] = [];
   const changed: string[] = [];
@@ -2914,6 +2922,32 @@ async function restoreSharedDesignerProject(
   if (!restoreIsCurrent()) return;
   designerShareRestoreAbort = null;
   designerShareRestoreHash = null;
+  if (options.kind === "import") {
+    if (failures.length > 0) {
+      designerShareStatus = null;
+      dispatchDesigner(
+        setDesignerError(
+          designerModel,
+          "Imported project was not stored. " +
+            failures.join(" "),
+        ),
+      );
+      return;
+    }
+    const result = importProject(
+      designerModel,
+      { ...restore.project, layers },
+      crypto.randomUUID(),
+      nowIso(),
+    );
+    designerShareStatus =
+      result.model.error === null && changed.length > 0
+        ? changed.join(" ")
+        : null;
+    dispatchDesigner(result);
+    syncDatasetPoints();
+    return;
+  }
   const statusParts: string[] = [];
   if (failures.length > 0) {
     statusParts.push(
@@ -2926,7 +2960,7 @@ async function restoreSharedDesignerProject(
   statusParts.push(...changed);
   loadSharedDesignerProject(
     { ...restore.project, layers },
-    hash,
+    options.hash,
     statusParts.length === 0
       ? null
       : statusParts.join(" "),
@@ -2987,7 +3021,10 @@ function handleDesignerShareHash(): boolean {
     );
     return true;
   }
-  void restoreSharedDesignerProject(restore, hash);
+  void restoreDesignerProject(restore, {
+    kind: "shared",
+    hash,
+  });
   return true;
 }
 
@@ -3604,16 +3641,51 @@ function wireDesigner(): void {
             .text()
             .then((text) => {
               const imported = parseProjectJson(text);
+              const artifact =
+                parseProjectExportArtifact(imported);
               supersedeDesignerShare();
-              dispatchDesigner(
-                importProject(
-                  designerModel,
-                  imported,
-                  crypto.randomUUID(),
-                  nowIso(),
-                ),
+              if (artifact === null) {
+                dispatchDesigner(
+                  importProject(
+                    designerModel,
+                    imported,
+                    crypto.randomUUID(),
+                    nowIso(),
+                  ),
+                );
+                syncDatasetPoints();
+                return;
+              }
+              if (!artifact.ok) {
+                dispatchDesigner(
+                  setDesignerError(
+                    designerModel,
+                    artifact.error,
+                  ),
+                );
+                return;
+              }
+              if (
+                artifact.restore.datasetLayers.length === 0
+              ) {
+                dispatchDesigner(
+                  importProject(
+                    designerModel,
+                    artifact.restore.project,
+                    crypto.randomUUID(),
+                    nowIso(),
+                  ),
+                );
+                syncDatasetPoints();
+                return;
+              }
+              void restoreDesignerProject(
+                artifact.restore,
+                {
+                  kind: "import",
+                  hash: window.location.hash,
+                },
               );
-              syncDatasetPoints();
             })
             .catch((error: unknown) => {
               dispatchDesigner(

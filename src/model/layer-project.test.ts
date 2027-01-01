@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   datasetSourceSyncEnabled,
+  parseProjectExportArtifact,
   presentationForRestoredDatasetLayer,
   previewDesignLayer,
+  projectExportArtifact,
   sharedProjectRestoreFromParams,
   shareParamsForProject,
   validateLayerProject,
@@ -208,6 +210,61 @@ describe("layer project schema", () => {
         automaticClusterCount: 1,
         clusterCountOverride: 1,
       },
+    });
+
+    const artifact = projectExportArtifact(datasetProject);
+    expect(artifact).toMatchObject({
+      format: "geosigma-project-metadata",
+      formatVersion: 1,
+      schemaVersion: 2,
+      layers: [
+        {
+          id: "dataset-1",
+          payload: { pointCount: 3 },
+        },
+      ],
+    });
+    const serialized = JSON.stringify(artifact);
+    expect(serialized).not.toContain("Plant 0");
+    expect(serialized).not.toContain('"points"');
+    const parsed = parseProjectExportArtifact(artifact);
+    expect(parsed?.ok).toBe(true);
+    if (parsed?.ok) {
+      expect(parsed.restore.datasetLayers).toEqual([
+        {
+          layerId: "dataset-1",
+          pointCount: 3,
+          presentation,
+        },
+      ]);
+      expect(
+        parsed.restore.project.layers[0]?.payload,
+      ).toMatchObject({ points: [] });
+    }
+  });
+
+  it("rejects unsupported project export versions", () => {
+    expect(parseProjectExportArtifact(project)).toBeNull();
+    expect(
+      parseProjectExportArtifact({
+        format: "geosigma-project-metadata",
+        formatVersion: 2,
+      }),
+    ).toEqual({
+      ok: false,
+      error:
+        "Project export format version is not supported.",
+    });
+    expect(
+      parseProjectExportArtifact({
+        format: "geosigma-project-metadata",
+        formatVersion: 1,
+        schemaVersion: 3,
+      }),
+    ).toEqual({
+      ok: false,
+      error:
+        "Project export schema version is not supported.",
     });
   });
 

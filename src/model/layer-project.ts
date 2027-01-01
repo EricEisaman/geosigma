@@ -2,6 +2,9 @@ import type { DatasetRow, DatasetValue } from "./dataset";
 import type { DatasetExploration } from "./dataset-exploration";
 
 export const layerProjectSchemaVersion = 2;
+export const projectExportFormat =
+  "geosigma-project-metadata";
+export const projectExportVersion = 1;
 
 export type BaseMap = {
   readonly kind: "osm" | "natural-earth";
@@ -573,7 +576,66 @@ export function catalogueMetadataFor(
   };
 }
 
-function shareLayerMetadata(layer: DesignLayer): unknown {
+export type DatasetLayerMetadataPayload = {
+  readonly source: DatasetLayerSource;
+  readonly fields: readonly string[];
+  readonly pointCount: number;
+  readonly presentation: DatasetLayerPresentation;
+};
+
+export type DatasetLayerMetadata = Omit<
+  DatasetDesignLayer,
+  "payload"
+> & {
+  readonly payload: DatasetLayerMetadataPayload;
+};
+
+export type ProjectLayerMetadata =
+  | DatasetLayerMetadata
+  | DesignLayer;
+
+export type ProjectExportArtifact = {
+  readonly format: typeof projectExportFormat;
+  readonly formatVersion: typeof projectExportVersion;
+  readonly schemaVersion: typeof layerProjectSchemaVersion;
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly baseMap: BaseMap;
+  readonly layers: readonly ProjectLayerMetadata[];
+  readonly syncByCatalogEntryId?: Readonly<
+    Record<string, boolean>
+  >;
+};
+
+export function projectExportArtifact(
+  project: LayerProject,
+): ProjectExportArtifact {
+  return {
+    format: projectExportFormat,
+    formatVersion: projectExportVersion,
+    schemaVersion: project.schemaVersion,
+    id: project.id,
+    name: project.name,
+    createdAt: project.createdAt,
+    updatedAt: project.updatedAt,
+    baseMap: project.baseMap,
+    layers: project.layers
+      .filter((layer) => layer.kind !== "labels")
+      .map(shareLayerMetadata),
+    ...(project.syncByCatalogEntryId === undefined
+      ? {}
+      : {
+          syncByCatalogEntryId:
+            project.syncByCatalogEntryId,
+        }),
+  };
+}
+
+function shareLayerMetadata(
+  layer: DesignLayer,
+): ProjectLayerMetadata {
   const base = {
     id: layer.id,
     name: layer.name,
@@ -636,26 +698,15 @@ export type SharedProjectRestore = {
   readonly datasetLayers: readonly SharedDatasetLayerRestore[];
 };
 
-export function sharedProjectRestoreFromParams(
-  params: URLSearchParams,
-): SharedProjectRestore | null {
-  if (
-    params.get("schemaVersion") !==
-    String(layerProjectSchemaVersion)
-  ) {
-    return null;
-  }
-  const layersText = params.get("layers");
-  if (layersText === null) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(layersText);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(parsed)) return null;
+function restoreFromLayerMetadata(
+  value: unknown,
+): {
+  readonly layers: unknown[];
+  readonly datasetLayers: SharedDatasetLayerRestore[];
+} | null {
+  if (!Array.isArray(value)) return null;
   const datasetLayers: SharedDatasetLayerRestore[] = [];
-  const layers = parsed.map((layer) => {
+  const layers = value.map((layer) => {
     if (!isRecord(layer)) return layer;
     if (layer.kind !== "dataset-catalog") return layer;
     if (!isRecord(layer.payload)) return layer;
@@ -712,6 +763,30 @@ export function sharedProjectRestoreFromParams(
       },
     };
   });
+  return { layers, datasetLayers };
+}
+
+export function sharedProjectRestoreFromParams(
+  params: URLSearchParams,
+): SharedProjectRestore | null {
+  if (
+    params.get("schemaVersion") !==
+    String(layerProjectSchemaVersion)
+  ) {
+    return null;
+  }
+  const layersText = params.get("layers");
+  if (layersText === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(layersText);
+  } catch {
+    return null;
+  }
+  const restoredLayers =
+    restoreFromLayerMetadata(parsed);
+  if (restoredLayers === null) return null;
+  const { layers, datasetLayers } = restoredLayers;
   const style = params.get("baseMapStyle");
   const syncText = params.get("syncByCatalogEntryId");
   let syncByCatalogEntryId: unknown;
@@ -739,4 +814,76 @@ export function sharedProjectRestoreFromParams(
   return validation.ok
     ? { project: validation.project, datasetLayers }
     : null;
+}
+
+export type ProjectExportRestoreResult =
+  | {
+      readonly ok: true;
+      readonly restore: SharedProjectRestore;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
+export function parseProjectExportArtifact(
+  value: unknown,
+): ProjectExportRestoreResult | null {
+  if (
+    !isRecord(value) ||
+    value.format !== projectExportFormat
+  ) {
+    return null;
+  }
+  if (value.formatVersion !== projectExportVersion) {
+    return {
+      ok: false,
+      error:
+        "Project export format version is not supported.",
+    };
+  }
+  if (
+    value.schemaVersion !== layerProjectSchemaVersion
+  ) {
+    return {
+      ok: false,
+      error:
+        "Project export schema version is not supported.",
+    };
+  }
+  const restoredLayers = restoreFromLayerMetadata(
+    value.layers,
+  );
+  if (restoredLayers === null) {
+    return {
+      ok: false,
+      error: "Project export layers are invalid.",
+    };
+  }
+  const candidate = {
+    schemaVersion: layerProjectSchemaVersion,
+    id: value.id,
+    name: value.name,
+    createdAt: value.createdAt,
+    updatedAt: value.updatedAt,
+    baseMap: value.baseMap,
+    layers: restoredLayers.layers,
+    ...(value.syncByCatalogEntryId === undefined
+      ? {}
+      : {
+          syncByCatalogEntryId:
+            value.syncByCatalogEntryId,
+        }),
+  };
+  const validation = validateLayerProject(candidate);
+  if (!validation.ok) {
+    return { ok: false, error: validation.error };
+  }
+  return {
+    ok: true,
+    restore: {
+      project: validation.project,
+      datasetLayers: restoredLayers.datasetLayers,
+    },
+  };
 }
