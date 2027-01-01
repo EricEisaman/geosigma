@@ -31,8 +31,6 @@ export type DesignerLayerItem = {
 export type DesignerViewModel = {
   readonly catalogue: readonly DesignerCatalogueItem[];
   readonly projectName: string | null;
-  readonly baseMapKind: string;
-  readonly baseMapStyle: string;
   readonly draft: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
@@ -290,21 +288,6 @@ export function renderDesigner(
           <label class="designer-check">
             <input type="checkbox" data-field="preview-mode" ${vm.previewMode ? "checked" : ""} ${previewDisabled ? "disabled" : ""} />
             Preview current layer only
-          </label>
-          <label>
-            BaseMap
-            <select data-field="basemap-kind">
-              <option value="osm" ${vm.baseMapKind === "osm" ? "selected" : ""}>OSM</option>
-              <option value="natural-earth" ${vm.baseMapKind === "natural-earth" ? "selected" : ""}>Natural Earth</option>
-            </select>
-          </label>
-          <label>
-            Style
-            <select data-field="basemap-style" ${vm.baseMapKind === "osm" ? "" : "disabled"}>
-              <option value="voyager" ${vm.baseMapStyle === "voyager" ? "selected" : ""}>Voyager</option>
-              <option value="positron" ${vm.baseMapStyle === "positron" ? "selected" : ""}>Positron</option>
-              <option value="dark-matter" ${vm.baseMapStyle === "dark-matter" ? "selected" : ""}>Dark Matter</option>
-            </select>
           </label>
         </div>
         <div id="designer-preview-slot" class="designer-preview-slot" aria-label="Embedded globe preview"><p id="designer-attribution" class="globe-attribution"></p></div>

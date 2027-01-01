@@ -22,4 +22,17 @@ describe("composition root", () => {
     );
     expect(mainSource).toContain("data-root");
   });
+
+  it("syncs preview mode and has no basemap controls", () => {
+    expect(mainSource).toContain(
+      '      if (field === "preview-mode") {\n' +
+      "        dispatchDesigner(\n" +
+      "          setPreviewMode(designerModel, target.checked),\n" +
+      "        );\n" +
+      "        syncDatasetPoints();",
+    );
+    expect(mainSource).not.toContain("basemap-kind");
+    expect(mainSource).not.toContain("basemap-style");
+    expect(mainSource).not.toContain("setBaseMap");
+  });
 });

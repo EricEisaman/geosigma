@@ -14,8 +14,6 @@ const vm: DesignerViewModel = {
     },
   ],
   projectName: "Design <One>",
-  baseMapKind: "osm",
-  baseMapStyle: "voyager",
   draft: true,
   canUndo: true,
   canRedo: false,
@@ -68,6 +66,11 @@ describe("designer view", () => {
     expect(html).toContain('data-field="import-project"');
     expect(html).toContain("Storage panel");
     expect(html).toContain("Preview current layer only");
+    expect(html).not.toContain('data-field="basemap-kind"');
+    expect(html).not.toContain('data-field="basemap-style"');
+    expect(html).not.toContain("Voyager");
+    expect(html).not.toContain("Positron");
+    expect(html).not.toContain("Dark Matter");
     expect(html).not.toContain("Label rules");
     expect(html).not.toContain("Hide places");
     expect(html).not.toContain("Show countries");
